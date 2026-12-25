@@ -6,6 +6,7 @@ namespace LanLauncher.Client;
 
 public partial class MainWindow
 {
+    private readonly SemaphoreSlim presenceGate = new(1, 1);
     private Process? runningGameProcess;
     private string? runningGameId;
 
@@ -30,10 +31,15 @@ public partial class MainWindow
             }
         }
         var playing = runningGameProcess is not null && runningGameId is not null;
-        using var response = await http.PostAsJsonAsync(server + "/api/status",
-            new StatusRequest(clientId, playing ? "Im Spiel" : "Online",
-                playing ? runningGameId : null));
-        response.EnsureSuccessStatusCode();
+        var endpoint = server + "/api/status";
+        var status = new StatusRequest(clientId, playing ? "Im Spiel" : "Online", playing ? runningGameId : null);
+        await presenceGate.WaitAsync();
+        try
+        {
+            using var response = await http.PostAsJsonAsync(endpoint, status);
+            response.EnsureSuccessStatusCode();
+        }
+        finally { presenceGate.Release(); }
     }
 
     private void TrackGameProcess(Process? process, string gameId)
@@ -42,6 +48,18 @@ public partial class MainWindow
         runningGameProcess?.Dispose();
         runningGameProcess = process;
         runningGameId = gameId;
+        try
+        {
+            process.Exited += (_, _) => Dispatcher.InvokeAsync(() =>
+            {
+                if (runningGameProcess == process) _ = UpdatePresenceAsyncSafely();
+            });
+            process.EnableRaisingEvents = true;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            // Periodic HasExited checks still work without event notifications.
+        }
         _ = UpdatePresenceAsyncSafely();
     }
 

@@ -13,7 +13,10 @@ namespace LanLauncher.Client;
 public partial class MainWindow : Window
 {
     private readonly HttpClient http = new() { Timeout = TimeSpan.FromSeconds(15) };
-    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(20) };
+    private const int PlayerRefreshSeconds = 5;
+    private const int LibraryRefreshSeconds = 20;
+    private long nextLibraryRefresh;
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromSeconds(PlayerRefreshSeconds) };
     private readonly string clientId = Guid.NewGuid().ToString("N");
     private string? server;
     private LauncherSettings settings = LauncherSettings.Load();
@@ -127,7 +130,7 @@ public partial class MainWindow : Window
         }
         catch (IOException) { LauncherVersionText.Text = "Version unbekannt"; }
         catch (UnauthorizedAccessException) { LauncherVersionText.Text = "Version unbekannt"; }
-        timer.Tick += async (_, _) => await RefreshAsync();
+        timer.Tick += async (_, _) => await RefreshAsync(Environment.TickCount64 >= nextLibraryRefresh);
         ShowOfflineLibrary("Offline – lokal installierte Spiele verfügbar");
         SelectFirstGameIfNeeded();
         Loaded += async (_, _) => { ThemeManager.Apply(settings.DarkMode); await CheckForUpdatesAsync(); };
@@ -291,32 +294,37 @@ public partial class MainWindow : Window
         }
         catch (Exception ex) { ClientLog.Write(LogSeverity.ERROR, "Server", "Server-Verbindung fehlgeschlagen.", ex); serverConnected = false; timer.Stop(); ShowOfflineLibrary("Server nicht erreichbar – Offline-Modus: " + ex.Message); }
     }
-    private async Task RefreshAsync()
+    private async Task RefreshAsync(bool refreshLibrary = true)
     {
         if (server is null || !serverConnected || refreshInProgress) return;
         refreshInProgress = true;
         try
         {
             await UpdatePresenceAsync();
-            using var gamesRequest = new HttpRequestMessage(HttpMethod.Get, server + "/api/games");
-            gamesRequest.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true, NoStore = true };
-            using var gamesResponse = await http.SendAsync(gamesRequest);
-            gamesResponse.EnsureSuccessStatusCode();
-            var games = await gamesResponse.Content.ReadFromJsonAsync<GameInfo[]>() ?? [];
             var players = await http.GetFromJsonAsync<PlayerInfo[]>(server + "/api/players") ?? [];
-            RefreshUploadBaseGames(games);
-            var selectedGameId = (GamesList.SelectedItem as GameInfo)?.Id;
-            updatingGames = true;
-            try
+            if (refreshLibrary)
             {
-                InitializeTagFilters();
-                allLibraryGames = LocalGameLibrary.Merge(games, settings);
-                await LoadLibraryTagsAsync(games);
-                ApplyLibraryTagFilters(selectedGameId ?? settings.LastOpenedGameId);
-                SelectFirstGameIfNeeded();
+                var started = Environment.TickCount64;
+                using var gamesRequest = new HttpRequestMessage(HttpMethod.Get, server + "/api/games");
+                gamesRequest.Headers.CacheControl = new System.Net.Http.Headers.CacheControlHeaderValue { NoCache = true, NoStore = true };
+                using var gamesResponse = await http.SendAsync(gamesRequest);
+                gamesResponse.EnsureSuccessStatusCode();
+                var games = await gamesResponse.Content.ReadFromJsonAsync<GameInfo[]>() ?? [];
+                RefreshUploadBaseGames(games);
+                var selectedGameId = (GamesList.SelectedItem as GameInfo)?.Id;
+                updatingGames = true;
+                try
+                {
+                    InitializeTagFilters();
+                    allLibraryGames = LocalGameLibrary.Merge(games, settings);
+                    await LoadLibraryTagsAsync(games);
+                    ApplyLibraryTagFilters(selectedGameId ?? settings.LastOpenedGameId);
+                    SelectFirstGameIfNeeded();
+                }
+                finally { updatingGames = false; }
+                nextLibraryRefresh = started + LibraryRefreshSeconds * 1000;
             }
-            finally { updatingGames = false; }
-            var gameNames = games.Concat(settings.KnownGames.Values)
+            var gameNames = allLibraryGames.Concat(settings.KnownGames.Values)
                 .GroupBy(g => g.Id, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(g => g.Key, g => g.First().Name, StringComparer.OrdinalIgnoreCase);
             PlayersList.ItemsSource = players.Select(p =>
