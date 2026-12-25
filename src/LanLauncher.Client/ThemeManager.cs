@@ -52,6 +52,15 @@ internal static class ThemeManager
                     control.Background = input;
                 else if (control is Button or GroupBox or CheckBox or Expander)
                     control.Background = background;
+                if (control is ListBox { Name: "GamesList" } library)
+                {
+                    library.Foreground = foreground;
+                    library.BorderBrush = border;
+                    library.Resources["LibraryHover"] = selection;
+                    library.Resources["LibraryAvailable"] = dark ? Brush("#354763") : Brush("#A9CFFF");
+                    // Let the item template handle state changes and recycled rows.
+                    continue;
+                }
                 if (control is ListBox installerList && installerList.Name == "InstallersList")
                 {
                     installerList.Foreground = dark ? Brushes.White : Brushes.Black;

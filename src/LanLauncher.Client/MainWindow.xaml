@@ -17,14 +17,27 @@
 </Setter.Value></Setter></Style></CheckBox.Style>
 </CheckBox><PasswordBox x:Name="LoginAdminKeyBox" Width="155" Margin="0,0,8,0" Visibility="Collapsed" ToolTip="Admin-Schlüssel für die Anmeldung"/><Button Content="Verbinden" Padding="14,6" Click="Connect_Click" IsDefault="True"/><Button Content="⚙ Einstellungen" Padding="14,6" Margin="12,0,0,0" Click="Settings_Click"/></StackPanel>
 <TextBlock Grid.Row="2" x:Name="StatusText" Text="Nicht verbunden" Margin="0,0,0,14"/>
-<Grid Grid.Row="3"><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions><GroupBox Header="Spielebibliothek" Margin="0,0,8,0"><DockPanel><StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,6,6,2"><TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,6,0"/><ComboBox x:Name="PlayerFilter" Foreground="Black" Width="125" Margin="0,0,8,0" SelectionChanged="TagFilter_Changed"/><ComboBox x:Name="GenreFilter" Foreground="Black" Width="175" Margin="0,0,8,0" SelectionChanged="TagFilter_Changed"/><Button Content="Zurücksetzen" Padding="8,4" Click="ResetTagFilter_Click"/></StackPanel><ListBox x:Name="GamesList" Margin="6" SelectionChanged="GamesList_SelectionChanged" MouseDoubleClick="GamesList_MouseDoubleClick">
+<Grid Grid.Row="3"><Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition Width="1*"/><ColumnDefinition Width="2*"/></Grid.ColumnDefinitions><GroupBox Header="Spielebibliothek" Margin="0,0,8,0"><DockPanel><StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="6,6,6,2"><TextBlock Text="Filter:" VerticalAlignment="Center" Margin="0,0,6,0"/><ComboBox x:Name="PlayerFilter" Foreground="Black" Width="125" Margin="0,0,8,0" SelectionChanged="TagFilter_Changed"/><ComboBox x:Name="GenreFilter" Foreground="Black" Width="175" Margin="0,0,8,0" SelectionChanged="TagFilter_Changed"/><Button Content="Zurücksetzen" Padding="8,4" Click="ResetTagFilter_Click"/></StackPanel><ListBox x:Name="GamesList" TextSearch.TextPath="Name" Margin="6" SelectionChanged="GamesList_SelectionChanged" MouseDoubleClick="GamesList_MouseDoubleClick">
 <ListBox.ItemContainerStyle>
 <Style TargetType="{x:Type ListBoxItem}">
-<Setter Property="Foreground" Value="Black"/>
-<Setter Property="Background" Value="White"/>
+<Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
+<Setter Property="Background" Value="Transparent"/>
 <Setter Property="Padding" Value="4,4"/>
+<Setter Property="Template">
+    <Setter.Value>
+        <ControlTemplate TargetType="ListBoxItem">
+            <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                <ContentPresenter/>
+            </Border>
+        </ControlTemplate>
+    </Setter.Value>
+</Setter>
 <Style.Triggers>
-<DataTrigger Binding="{Binding Converter={StaticResource GameNotInstalledConverter}}" Value="True"><Setter Property="Background" Value="#A9CFFF"/></DataTrigger>
+<DataTrigger Binding="{Binding Converter={StaticResource GameNotInstalledConverter}}" Value="True"><Setter Property="Background" Value="{DynamicResource LibraryAvailable}"/></DataTrigger>
+<Trigger Property="IsMouseOver" Value="True">
+    <Setter Property="Background" Value="{DynamicResource LibraryHover}"/>
+    <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBox}}"/>
+</Trigger>
 <Trigger Property="IsSelected" Value="True">
 <Setter Property="Background" Value="#D6E8FF"/>
 <Setter Property="Foreground" Value="Black"/>
@@ -35,8 +48,17 @@
 <ListBox.ItemTemplate>
 <DataTemplate>
 <StackPanel Orientation="Horizontal">
+<StackPanel.Style>
+    <Style TargetType="StackPanel">
+        <Style.Triggers>
+            <DataTrigger Binding="{Binding IsMod}" Value="True">
+                <Setter Property="Margin" Value="20,0,0,0"/>
+            </DataTrigger>
+        </Style.Triggers>
+    </Style>
+</StackPanel.Style>
 <Image Source="{Binding Converter={StaticResource GameIconConverter}}" Width="18" Height="18" Margin="0,0,7,0" Stretch="Uniform"/>
-<TextBlock Text="{Binding Converter={StaticResource GameDisplayNameConverter}}" Foreground="#000000" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/>
+<TextBlock Text="{Binding Converter={StaticResource GameDisplayNameConverter}}" FontSize="14" FontWeight="Bold" VerticalAlignment="Center"/>
 </StackPanel>
 </DataTemplate>
 </ListBox.ItemTemplate>

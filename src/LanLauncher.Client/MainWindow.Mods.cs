@@ -66,6 +66,8 @@ public partial class MainWindow
             request.Content = JsonContent.Create(dialog.Configuration);
             using var response = await http.SendAsync(request);
             response.EnsureSuccessStatusCode();
+            libraryParents[game.Id] = (game.Version, dialog.Configuration.BaseGameId);
+            ApplyLibraryTagFilters();
             StatusText.Text = "Mod-Konfiguration gespeichert: " + game.Name;
         }
         catch (Exception ex)

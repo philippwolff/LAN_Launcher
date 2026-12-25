@@ -12,7 +12,7 @@ public sealed class GameDisplayNameConverter : IValueConverter
     {
         if (value is not GameInfo game) return "";
         var name = LocalOnlyIds.Contains(game.Id) ? game.Name + " (nur lokal verfügbar)" : game.Name;
-        return name;
+        return game is LibraryEntry { IsMod: true } ? "(Mod) " + name : name;
     }
 
     public object ConvertBack(object value, Type targetType, object parameter, CultureInfo culture) =>

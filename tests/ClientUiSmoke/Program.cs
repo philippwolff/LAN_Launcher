@@ -9,6 +9,7 @@ using System.Windows.Markup;
 using System.Xml.Linq;
 using LanLauncher.Client;
 using LanLauncher.Client.Logging;
+using LanLauncher.Shared;
 
 internal static class Program
 {
@@ -91,6 +92,7 @@ internal static class Program
                 VerifyOpeningWindow(dark, output);
                 VerifyInstallerWindow(dark, output);
                 VerifyModDialog(dark, output);
+                VerifyLibrary(dark, output);
             }
             return 0;
         }
@@ -169,6 +171,57 @@ internal static class Program
             result?.Dispose();
             window.CloseAfterTransfer();
         }
+    }
+
+    private static void VerifyLibrary(bool dark, string output)
+    {
+        GameInfo[] games = [new("sw", "Star Wars Interregnum Beta 2.51", "1"), new("c", "Company of Heroes", "1"),
+            new("s", "Sins of a Solar Empire: Rebellion", "1"), new("b", "Blitzkrieg", "1"),
+            new("4x", "Enhanced 4X", "1"), new("z", "Zoo", "1")];
+        static string? Parent(string id) => id switch { "sw" or "4x" => "S", "b" => "c", _ => null };
+        var entries = LibraryEntry.Group(games, Parent).ToArray();
+        if (!entries.Select(e => e.Id).SequenceEqual(["c", "b", "s", "4x", "sw", "z"]) ||
+            !entries.Where(e => e.Id is "sw" or "4x").Select(e => e.Id).SequenceEqual(["4x", "sw"]) ||
+            !LibraryEntry.Group([games[0]], Parent).Single().IsMod ||
+            LibraryEntry.Group(games, id => id == "c" ? "b" : Parent(id)).Count() != games.Length)
+            throw new Exception("Library grouping, filter or missing parent incorrect");
+
+        // Render the actual library markup without opening connections or the update checker.
+        XNamespace ns = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        XNamespace x = "http://schemas.microsoft.com/winfx/2006/xaml";
+        var markup = XDocument.Load(Path.Combine(AppContext.BaseDirectory, "TestMainWindow.xaml"));
+        var element = markup.Descendants(ns + "ListBox").Single(e => (string?)e.Attribute(x + "Name") == "GamesList");
+        element.SetAttributeValue(XNamespace.Xmlns + "x", x.NamespaceName);
+        element.Attribute("SelectionChanged")!.Remove();
+        element.Attribute("MouseDoubleClick")!.Remove();
+        var resources = Application.Current.Resources;
+        resources["GameDisplayNameConverter"] = new GameDisplayNameConverter();
+        resources["GameIconConverter"] = new GameIconConverter();
+        resources["GameNotInstalledConverter"] = new GameNotInstalledConverter();
+        var list = (ListBox)XamlReader.Parse(element.ToString());
+        var window = new Window
+        {
+            Left = -20000, Top = -20000, ShowActivated = false, ShowInTaskbar = false,
+            Width = 440, Height = 260, Content = new Grid { Children = { list } }
+        };
+        GameNotInstalledConverter.ServerGameIds = new(StringComparer.OrdinalIgnoreCase) { "b" };
+        list.ItemsSource = entries;
+        window.Show();
+        ThemeManager.Apply(dark);
+        list.ItemsSource = LibraryEntry.Group(games.Reverse(), Parent).ToArray();
+        list.SelectedIndex = 4;
+        Pump();
+        TextBlock Label(int i) => Find<TextBlock>((ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(i))!;
+        if (Label(4).Text != "(Mod) Star Wars Interregnum Beta 2.51" || Label(2).Text != games[2].Name ||
+            Math.Abs(Label(4).TranslatePoint(new Point(), list).X - Label(2).TranslatePoint(new Point(), list).X - 20) > .01 ||
+            list.SelectedItem is not GameInfo { Id: "sw", Name: "Star Wars Interregnum Beta 2.51" } ||
+            TextSearch.GetTextPath(list) != "Name" ||
+            Label(3).Foreground is not SolidColorBrush fg || (dark ? fg.Color.R < 200 : fg.Color.R > 60))
+            throw new Exception("Mod label, indentation, selection, search or contrast incorrect");
+        SavePreview(window, Path.Combine(output, dark ? "library-dark.png" : "library-light.png"));
+        GameNotInstalledConverter.ServerGameIds.Clear();
+        window.Close();
+        Console.WriteLine($"PASS: {(dark ? "Dark" : "Light")} library grouping, 20px indentation, search path, selection and refresh.");
     }
 
     private static void VerifyModDialog(bool dark, string output)

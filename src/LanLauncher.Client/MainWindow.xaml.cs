@@ -262,6 +262,7 @@ public partial class MainWindow : Window
                 return;
             }
             ClientLog.Write(LogSeverity.INFO, "Server", "Server-Anmeldung erfolgreich; Rolle=" + (verifiedAdminKey is null ? "Benutzer" : "Admin"));
+            libraryParents.Clear();
             serverConnected = true;
             activeAdminKey = verifiedAdminKey;
             AdminGamesGroup.IsEnabled = activeAdminKey is not null;
@@ -311,14 +312,13 @@ public partial class MainWindow : Window
                 gamesResponse.EnsureSuccessStatusCode();
                 var games = await gamesResponse.Content.ReadFromJsonAsync<GameInfo[]>() ?? [];
                 RefreshUploadBaseGames(games);
-                var selectedGameId = (GamesList.SelectedItem as GameInfo)?.Id;
                 updatingGames = true;
                 try
                 {
                     InitializeTagFilters();
                     allLibraryGames = LocalGameLibrary.Merge(games, settings);
-                    await LoadLibraryTagsAsync(games);
-                    ApplyLibraryTagFilters(selectedGameId ?? settings.LastOpenedGameId);
+                    await Task.WhenAll(LoadLibraryTagsAsync(games), LoadLibraryParentsAsync(games));
+                    ApplyLibraryTagFilters((GamesList.SelectedItem as GameInfo)?.Id ?? settings.LastOpenedGameId);
                     SelectFirstGameIfNeeded();
                 }
                 finally { updatingGames = false; }
@@ -567,7 +567,18 @@ public partial class MainWindow : Window
             hasInstalledExe = GameExecutableFinder.FindBest(gameFolder, game.Name) is not null;
         }
         ModConfiguration? modDetails = null;
-        if (serverConnected) try { modDetails = await GetModAsync(game); } catch (Exception) { }
+        if (serverConnected && !GameDisplayNameConverter.LocalOnlyIds.Contains(game.Id))
+        {
+            try
+            {
+                modDetails = await GetModAsync(game);
+                var previous = LibraryParent(game.Id);
+                libraryParents[game.Id] = (game.Version, modDetails?.BaseGameId);
+                if (!string.Equals(previous, modDetails?.BaseGameId, StringComparison.OrdinalIgnoreCase))
+                    ApplyLibraryTagFilters();
+            }
+            catch (Exception) { /* Keep the last known grouping when metadata is unavailable. */ }
+        }
         var localMod = ModStore.Local.Get(game.Id);
         if (localMod != null) hasInstalledExe = true;
         else if (modDetails is { LaunchMode: "Own", InstallMode: "Installer", Target: "Game", TargetPath: "" })

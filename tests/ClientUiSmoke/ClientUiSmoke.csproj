@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/LanLauncher.Client/LanLauncher.Client.csproj" />
+    <Content Include="../../src/LanLauncher.Client/MainWindow.xaml" Link="TestMainWindow.xaml" CopyToOutputDirectory="PreserveNewest" />
     <Content Include="../../src/LanLauncher.Client/App.xaml" Link="TestAppResources.xaml" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
