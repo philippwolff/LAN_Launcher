@@ -50,8 +50,13 @@ internal static class ThemeManager
                     control.Background = background;
                 if (control is ListBox installerList && installerList.Name == "InstallersList")
                 {
-                    installerList.Background = Brush("#FFFFFF");
-                    installerList.Foreground = Brush("#000000");
+                    installerList.Foreground = dark ? Brushes.White : Brushes.Black;
+                    installerList.BorderBrush = border;
+                    installerList.Resources[SystemColors.ControlBrushKey] = background;
+                    installerList.Resources["InstallerHover"] = selection;
+                    installerList.Resources["InstallerEdge"] = dark ? border : installerList.FindResource("Win98Highlight");
+                    // Local values on generated rows or text would override selection and hover.
+                    continue;
                 }
                 if (control is ComboBox combo && (combo.Name == "PlayerFilter" || combo.Name == "GenreFilter" || combo.Name == "UploadBaseGameBox" || combo.Name == "InboxFiles"))
                 {
@@ -74,17 +79,8 @@ internal static class ThemeManager
                     control.BorderBrush = border;
                 if (control is ListBoxItem item)
                 {
-                    if (ItemsControl.ItemsControlFromItemContainer(item) is ListBox list &&
-                        list.Name == "InstallersList")
-                    {
-                        item.Background = item.IsSelected ? Brush("#B7DFFF") : Brush("#FFFFFF");
-                        item.Foreground = Brush("#000000");
-                    }
-                    else
-                    {
-                        item.Background = item.IsSelected ? selection : input;
-                        item.Foreground = foreground;
-                    }
+                    item.Background = item.IsSelected ? selection : input;
+                    item.Foreground = foreground;
                 }
             }
             else if (child is TextBlock filterText && IsGameFilterChild(filterText))

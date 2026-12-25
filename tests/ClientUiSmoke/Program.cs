@@ -89,6 +89,7 @@ internal static class Program
                 Console.WriteLine("PASS: " + (dark ? "Dark" : "Light") + " settings: live entries, level filters, usable log area, theme contrast, screenshot.");
                 window.Close();
                 VerifyOpeningWindow(dark, output);
+                VerifyInstallerWindow(dark, output);
             }
             return 0;
         }
@@ -167,6 +168,42 @@ internal static class Program
             result?.Dispose();
             window.CloseAfterTransfer();
         }
+    }
+
+    private static void VerifyInstallerWindow(bool dark, string output)
+    {
+        var paths = Enumerable.Range(1, 40).Select(i => Path.Combine(output, "Setup", $"{i:D2} - Installation.exe")).ToArray();
+        paths[3] = Path.Combine(output, "Extras", new string('W', 110) + ".exe");
+        var window = new InstallerOrderWindow(output, paths)
+        {
+            Left = -20000, Top = -20000, ShowActivated = false,
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        window.Show();
+        Pump();
+        ThemeManager.Apply(dark);
+        var list = (ListBox)window.FindName("InstallersList");
+        list.SelectedIndex = 1;
+        Pump();
+        var normal = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(0);
+        var selected = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(1);
+        if (list.Background is not SolidColorBrush bg || (dark ? bg.Color.R > 100 : bg.Color.R < 200) ||
+            Find<TextBlock>(normal)?.Foreground is not SolidColorBrush fg || fg.Color != (dark ? Colors.White : Colors.Black) ||
+            Find<TextBlock>(selected)?.Foreground is not SolidColorBrush ink || ink.Color != Colors.Black ||
+            selected.Background is not SolidColorBrush highlight || highlight.Color.R < 160)
+            throw new Exception("Installer selection or text contrast incorrect");
+        var viewer = Find<ScrollViewer>(list)!;
+        foreach (var axis in new[] { Orientation.Horizontal, Orientation.Vertical })
+        {
+            var bar = (ScrollBar)viewer.Template.FindName($"PART_{axis}ScrollBar", viewer);
+            if (!bar.IsVisible || bar.Template.FindName("End", bar) is not RepeatButton arrow ||
+                Find<TextBlock>(arrow)?.Text != (axis == Orientation.Horizontal ? "▶" : "▼"))
+                throw new Exception($"Missing themed {axis} scrollbar");
+        }
+        SavePreview(window, Path.Combine(output, dark ? "installer-dark.png" : "installer-light.png"));
+        if (!paths.SequenceEqual(window.OrderedInstallers)) throw new Exception("Installer order changed");
+        window.Close();
+        Console.WriteLine($"PASS: {(dark ? "Dark" : "Light")} installer list, selection, scrollbars and order.");
     }
 
     private static void SavePreview(Window window, string path)
