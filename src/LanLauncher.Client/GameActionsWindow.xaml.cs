@@ -28,9 +28,9 @@ public partial class GameActionsWindow : Window
 
     public void SetDownloaded(bool downloaded) => LocalInstallButton.IsEnabled = downloaded;
 
-    public void SetInstalled(bool installed)
+    public void SetInstalled(bool installed, bool canStart = true)
     {
-        StartButton.IsEnabled = installed;
+        StartButton.IsEnabled = installed && canStart;
         UninstallButton.IsEnabled = installed;
     }
 

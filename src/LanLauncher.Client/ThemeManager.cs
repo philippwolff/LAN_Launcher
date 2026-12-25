@@ -24,13 +24,17 @@ internal static class ThemeManager
 
     private static SolidColorBrush Brush(string hex) => new((Color)ColorConverter.ConvertFromString(hex));
 
+    private static bool UsesLightDropdown(ComboBox combo) =>
+        combo.Name is "PlayerFilter" or "GenreFilter" or "UploadBaseGameBox" or "InboxFiles" ||
+        Window.GetWindow(combo) is ModSettingsWindow;
+
     private static bool IsGameFilterChild(DependencyObject element)
     {
         for (var parent = VisualTreeHelper.GetParent(element); parent is not null;
              parent = VisualTreeHelper.GetParent(parent))
         {
             if (parent is ComboBox combo &&
-                (combo.Name == "PlayerFilter" || combo.Name == "GenreFilter" || combo.Name == "UploadBaseGameBox" || combo.Name == "InboxFiles"))
+                UsesLightDropdown(combo))
                 return true;
         }
         return false;
@@ -58,9 +62,9 @@ internal static class ThemeManager
                     // Local values on generated rows or text would override selection and hover.
                     continue;
                 }
-                if (control is ComboBox combo && (combo.Name == "PlayerFilter" || combo.Name == "GenreFilter" || combo.Name == "UploadBaseGameBox" || combo.Name == "InboxFiles"))
+                if (control is ComboBox combo && UsesLightDropdown(combo))
                 {
-                    // Filter boxes keep their light native background even in dark mode.
+                    // Native dropdowns keep their light native background even in dark mode.
                     // Force dark text on both the selection and generated dropdown items.
                     combo.Background = Brush("#FFFFFF");
                     combo.Foreground = Brush("#000000");

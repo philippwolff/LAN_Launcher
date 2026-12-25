@@ -65,6 +65,7 @@ public partial class SettingsWindow : Window
                 CompatibilityModes = new Dictionary<string, string>(Settings.CompatibilityModes),
                 InstallerTypes = new Dictionary<string, string>(Settings.InstallerTypes),
                 KnownGames = new Dictionary<string, LanLauncher.Shared.GameInfo>(Settings.KnownGames),
+                DownloadedMods = new(Settings.DownloadedMods),
                 DownloadedPackages = new Dictionary<string, string>(Settings.DownloadedPackages)
             };
             updated.Save();

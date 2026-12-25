@@ -26,12 +26,7 @@ public sealed class ModCatalog
 
     public void Set(string id, ModConfiguration value)
     {
-        if (string.IsNullOrWhiteSpace(value.BaseGameId) || string.IsNullOrWhiteSpace(value.LauncherExe) ||
-            !SafeRelative(value.LauncherExe) ||
-            (value.InstallerSteps ?? []).Any(step => !SafeRelative(step) ||
-                !step.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) ||
-            !value.LauncherExe.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("Ungültige relative EXE-Pfade oder Hauptspiel-ID.");
+        value.Validate();
         lock (gate)
         {
             values[id] = value;
@@ -40,9 +35,4 @@ public sealed class ModCatalog
             File.Move(temp, file, true);
         }
     }
-
-    private static bool SafeRelative(string path) =>
-        !string.IsNullOrWhiteSpace(path) && !Path.IsPathRooted(path) &&
-        !path.Split(['/', '\\']).Any(part => part is "" or "." or "..") &&
-        path.IndexOfAny(Path.GetInvalidPathChars()) < 0;
 }

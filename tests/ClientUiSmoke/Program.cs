@@ -90,6 +90,7 @@ internal static class Program
                 window.Close();
                 VerifyOpeningWindow(dark, output);
                 VerifyInstallerWindow(dark, output);
+                VerifyModDialog(dark, output);
             }
             return 0;
         }
@@ -168,6 +169,30 @@ internal static class Program
             result?.Dispose();
             window.CloseAfterTransfer();
         }
+    }
+
+    private static void VerifyModDialog(bool dark, string output)
+    {
+        var config = new LanLauncher.Shared.ModConfiguration("sins", "", [], "Documents",
+            @"My Games\Ironclad Games\Sins of a Solar Empire Rebellion\Mods-Rebellion v1.85",
+            "Zip", "Base", ["EnabledMods.txt"]);
+        var dialog = new ModSettingsWindow([new("sins", "Sins of a Solar Empire: Rebellion", "1.85")], config)
+        {
+            Left = -20000, Top = -20000, ShowActivated = false, WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        dialog.Show();
+        ThemeManager.Apply(dark);
+        Pump();
+        if (dialog.TargetBox.SelectedIndex != 1 || dialog.TargetPathBox.Text != config.TargetPath ||
+            dialog.StepsBox.IsEnabled || dialog.LauncherBox.IsEnabled || dialog.FilesBox.Text != "EnabledMods.txt")
+            throw new Exception("Mod configuration did not load");
+        SavePreview(dialog, Path.Combine(output, dark ? "mod-dark.png" : "mod-light.png"));
+        dialog.LaunchBox.SelectedIndex = 2;
+        if (dialog.FilesBox.IsEnabled) throw new Exception("Manual mode allows automatic activation");
+        dialog.InstallBox.SelectedIndex = dialog.LaunchBox.SelectedIndex = 0;
+        if (!dialog.StepsBox.IsEnabled || !dialog.LauncherBox.IsEnabled) throw new Exception("Installer fields disabled");
+        dialog.Close();
+        Console.WriteLine($"PASS: {(dark ? "Dark" : "Light")} mod configuration and mode changes.");
     }
 
     private static void VerifyInstallerWindow(bool dark, string output)

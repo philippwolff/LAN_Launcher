@@ -345,6 +345,7 @@ public partial class MainWindow : Window
     }
     private bool IsGameInstalled(GameInfo game)
     {
+        if (ModStore.Local.Exists(game.Id)) return true;
         if (settings.InstalledExecutables.TryGetValue(game.Id, out var exe) &&
             !string.IsNullOrWhiteSpace(exe) && File.Exists(exe))
             return true;
@@ -357,7 +358,8 @@ public partial class MainWindow : Window
     private void UpdateSelectedGameActions()
     {
         var installed = GamesList.SelectedItem is GameInfo game && IsGameInstalled(game);
-        ActionStartButton.IsEnabled = installed;
+        ActionStartButton.IsEnabled = installed && GamesList.SelectedItem is GameInfo selected &&
+            ModStore.Local.Get(selected.Id)?.Config.LaunchMode != "Manual";
         ActionUninstallButton.IsEnabled = installed;
     }
 
@@ -566,7 +568,9 @@ public partial class MainWindow : Window
         }
         ModConfiguration? modDetails = null;
         if (serverConnected) try { modDetails = await GetModAsync(game); } catch (Exception) { }
-        if (modDetails is not null)
+        var localMod = ModStore.Local.Get(game.Id);
+        if (localMod != null) hasInstalledExe = true;
+        else if (modDetails is { LaunchMode: "Own", InstallMode: "Installer", Target: "Game", TargetPath: "" })
         {
             var baseFolder = FindBaseGameFolder(modDetails);
             var modExe = baseFolder is null ? null : ResolveWithin(baseFolder, modDetails.LauncherExe);
@@ -577,7 +581,7 @@ public partial class MainWindow : Window
                 settings.Save();
             }
         }
-        popup.SetInstalled(hasInstalledExe);
+        popup.SetInstalled(hasInstalledExe, localMod?.Config.LaunchMode != "Manual");
         popup.SetOffline(!serverConnected);
         popup.SetDownloaded(TryGetDownloadedPackage(game, out _));
         if (serverConnected && server is not null && !GameDisplayNameConverter.LocalOnlyIds.Contains(game.Id))
@@ -613,7 +617,7 @@ public partial class MainWindow : Window
                 InstallLocalPackage(game);
                 break;
             case GameActionsWindow.GameAction.Download:
-                Download_Click(GamesList, new RoutedEventArgs());
+                DownloadPackage(modDetails);
                 break;
             case GameActionsWindow.GameAction.Delete:
                 DeleteGame_Click(GamesList, new RoutedEventArgs());
@@ -631,9 +635,17 @@ public partial class MainWindow : Window
                 OpenGameSettings(game);
                 break;
             case GameActionsWindow.GameAction.Uninstall:
-                if (serverConnected && await GetModAsync(game) is not null)
-                    MessageBox.Show(this, "Der Mod teilt sich den Hauptspielordner. Eine automatische Deinstallation könnte Company of Heroes beschädigen. Bitte den offiziellen Mod-Deinstaller verwenden; der Launcher löscht keine gemeinsamen Dateien.", "Mod sicher deinstallieren", MessageBoxButton.OK, MessageBoxImage.Warning);
-                else UninstallGame(game);
+                try
+                {
+                    if (localMod != null) await RemoveModAsync(game, localMod);
+                    else if (modDetails != null || settings.DownloadedMods.ContainsKey(game.Id) ||
+                             (serverConnected && await GetModAsync(game) != null) ||
+                             settings.InstalledExecutables.Any(pair => pair.Key != game.Id &&
+                                 string.Equals(Path.GetDirectoryName(pair.Value), Path.GetDirectoryName(installedExe), StringComparison.OrdinalIgnoreCase)))
+                        MessageBox.Show(this, "Bitte den offiziellen Mod-Deinstaller verwenden. Für diese Installation fehlt ein Dateiverzeichnis.");
+                    else UninstallGame(game);
+                }
+                catch (Exception ex) { StatusText.Text = "Deinstallation fehlgeschlagen: " + ex.Message; }
                 break;
         }
     }
@@ -748,6 +760,22 @@ public partial class MainWindow : Window
 
     private async void StartGame(GameInfo game)
     {
+        if (ModStore.Local.Get(game.Id) is { } mod)
+        {
+            if (mod.Config.LaunchMode == "Manual")
+            {
+                StatusText.Text = "Diesen Mod im Hauptspiel manuell aktivieren.";
+                return;
+            }
+            var modExe = ModExecutable(mod);
+            if (!File.Exists(modExe))
+            {
+                StatusText.Text = "Start-EXE fehlt. Bitte Mod und Hauptspiel prüfen.";
+                return;
+            }
+            await LaunchAsync(game, modExe, mod);
+            return;
+        }
         var serverPaths = serverConnected ? await GetServerLaunchOptionsAsync(game) : new List<string>();
         var gameFolder = GameExecutableFinder.GetInstallFolder(settings.InstallDirectory, game.Name);
         var serverChoices = serverPaths.Select(path => new
@@ -816,6 +844,11 @@ public partial class MainWindow : Window
             executable = picker.SelectedOption.ExecutablePath;
         }
         else executable = launchOptions[0].ExecutablePath;
+        await LaunchAsync(game, executable, null);
+    }
+
+    private async Task LaunchAsync(GameInfo game, string executable, ModStore.Installed? mod)
+    {
         try
         {
             var startInfo = new System.Diagnostics.ProcessStartInfo(executable)
@@ -826,7 +859,14 @@ public partial class MainWindow : Window
             if (settings.CompatibilityModes.TryGetValue(executable, out var compatibilityMode) &&
                 !string.IsNullOrWhiteSpace(compatibilityMode))
                 startInfo.Environment["__COMPAT_LAYER"] = compatibilityMode;
-            var process = System.Diagnostics.Process.Start(startInfo);
+            ModStore.Local.PrepareLaunch(game.Id);
+            System.Diagnostics.Process? process;
+            try { process = System.Diagnostics.Process.Start(startInfo); }
+            catch
+            {
+                if (mod != null) ModStore.Local.Restore(mod.Config.BaseGameId, game.Id);
+                throw;
+            }
             TrackGameProcess(process, game.Id);
             StatusText.Text = "Spiel gestartet: " + game.Name;
             if (serverConnected) await ShowGameStartNoticeAsync(game);
@@ -1192,7 +1232,8 @@ public partial class MainWindow : Window
         {
             Directory.CreateDirectory(settings.DownloadDirectory);
             popup.SetStatus("HTTP: Mod-Konfiguration vom Launcher-Server abfragen …");
-            var modConfig = serverConnected ? await GetModAsync(game, popup.Cancellation, popup.SetStatus) : null;
+            var modConfig = serverConnected ? await GetModAsync(game, popup.Cancellation, popup.SetStatus)
+                : settings.DownloadedMods.GetValueOrDefault(game.Id);
             if (modConfig is not null && FindBaseGameFolder(modConfig) is null)
             {
                 MessageBox.Show(this, "Bitte zuerst das Hauptspiel installieren.",
@@ -1458,7 +1499,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void Download_Click(object sender, RoutedEventArgs e)
+    private async void DownloadPackage(ModConfiguration? downloadedMod)
     {
         if (server is null || GamesList.SelectedItem is not GameInfo game) { StatusText.Text = "Bitte ein Spiel auswählen."; return; }
         using var logOperation = ClientLog.BeginOperation("Download");
@@ -1490,6 +1531,8 @@ public partial class MainWindow : Window
             File.Move(temporaryPath, outputPath, true);
             completed = true;
             settings.DownloadedPackages[game.Id] = outputPath;
+            if (downloadedMod == null) settings.DownloadedMods.Remove(game.Id);
+            else settings.DownloadedMods[game.Id] = downloadedMod;
             settings.Save();
             ClientLog.Write(LogSeverity.INFO, "Download", "Paket vollständig gespeichert: " + outputPath);
             StatusText.Text = "Paket gespeichert: " + outputPath;

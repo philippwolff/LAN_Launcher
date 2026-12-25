@@ -10,7 +10,7 @@ public partial class MainWindow
         var selectedId = (GamesList.SelectedItem as GameInfo)?.Id ?? settings.LastOpenedGameId;
         var localGames = settings.KnownGames.Values.Where(game =>
         {
-            if (settings.InstalledExecutables.TryGetValue(game.Id, out var exe) &&
+            if (ModStore.Local.Exists(game.Id) || settings.InstalledExecutables.TryGetValue(game.Id, out var exe) &&
                 !string.IsNullOrWhiteSpace(exe) && File.Exists(exe)) return true;
             var folder = GameExecutableFinder.GetInstallFolder(settings.InstallDirectory, game.Name);
             return GameExecutableFinder.FindBest(folder, game.Name) is not null;

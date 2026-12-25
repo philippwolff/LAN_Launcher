@@ -1,11 +1,42 @@
-<Window x:Class="LanLauncher.Client.ModSettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Mod zuordnen (Admin)" Width="850" Height="540" MinWidth="720" MinHeight="480" WindowStartupLocation="CenterOwner">
-<StackPanel Margin="18">
-<TextBlock Text="Hauptspiel (muss bereits installiert sein):" FontWeight="Bold" Margin="0,0,0,5"/>
-<ComboBox x:Name="BaseGameBox" DisplayMemberPath="Name" Margin="0,0,0,15" Height="30"/>
-<TextBlock Text="Start-EXE des Mods (relativ zum Hauptspielordner):" FontWeight="Bold" Margin="0,0,0,5"/>
-<TextBox x:Name="LauncherBox" Text="Blitzkrieg Launcher.exe" Margin="0,0,0,15" Height="28"/>
-<TextBlock Text="Installationsschritte (relative EXE-Pfade im ZIP, ein Schritt pro Zeile):" FontWeight="Bold" Margin="0,0,0,5"/>
-<TextBox x:Name="StepsBox" Height="225" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" TextWrapping="NoWrap" Margin="0,0,0,12"/>
-<TextBlock Text="Die Schritte werden nacheinander gestartet. Der Mod wird in denselben Ordner wie das Hauptspiel installiert." TextWrapping="Wrap" Margin="0,0,0,10"/>
-<DockPanel LastChildFill="False"><Button Content="? Hilfe" Width="110" Height="30" HorizontalAlignment="Left" DockPanel.Dock="Left" Click="Help_Click"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right"><Button Content="Abbrechen" Width="110" Margin="0,0,10,0" IsCancel="True"/><Button Content="Speichern" Width="110" IsDefault="True" Click="Save_Click"/></StackPanel></DockPanel>
-</StackPanel></Window>
+<Window x:Class="LanLauncher.Client.ModSettingsWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Mod zuordnen (Admin)" Width="850" Height="700" MinWidth="720" MinHeight="480" WindowStartupLocation="CenterOwner">
+<DockPanel Margin="18">
+<DockPanel DockPanel.Dock="Bottom" LastChildFill="False"><Button Content="? Hilfe" Width="110" Height="30" HorizontalAlignment="Left" DockPanel.Dock="Left" Click="Help_Click"/><StackPanel Orientation="Horizontal" HorizontalAlignment="Right" DockPanel.Dock="Right"><Button Content="Abbrechen" Width="110" Margin="0,0,10,0" IsCancel="True"/><Button Content="Speichern" Width="110" IsDefault="True" Click="Save_Click"/></StackPanel></DockPanel>
+<ScrollViewer VerticalScrollBarVisibility="Auto">
+<StackPanel Margin="0,0,10,12">
+<TextBlock Text="Hauptspiel" FontWeight="Bold"/>
+<ComboBox x:Name="BaseGameBox" DisplayMemberPath="Name" Margin="0,4,0,12"/>
+<TextBlock Text="Installationsziel" FontWeight="Bold"/>
+<ComboBox x:Name="TargetBox" SelectedIndex="0" Margin="0,4">
+    <ComboBoxItem Content="Hauptspielordner"/>
+    <ComboBoxItem Content="Windows-Dokumentenordner"/>
+    <ComboBoxItem Content="Benutzerdefinierter Pfad"/>
+</ComboBox>
+<TextBlock Text="Unterordner des Ziels (optional) oder eigener Pfad, z. B. %LOCALAPPDATA%\Mods. Relative eigene Pfade gelten ab dem Hauptspielordner." TextWrapping="Wrap"/>
+<TextBox x:Name="TargetPathBox" Margin="0,4,0,12"/>
+<TextBlock Text="Installationsart" FontWeight="Bold"/>
+<ComboBox x:Name="InstallBox" SelectedIndex="0" Margin="0,4">
+    <ComboBoxItem Content="Installationsprogramme ausführen"/>
+    <ComboBoxItem Content="ZIP direkt in den Zielordner entpacken"/>
+</ComboBox>
+<StackPanel x:Name="StepsPanel">
+    <TextBlock Text="Installationsschritte im ZIP (ein relativer EXE-Pfad pro Zeile)"/>
+    <TextBox x:Name="StepsBox" Height="82" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="0,4,0,12"/>
+</StackPanel>
+<TextBlock Text="Startmethode" FontWeight="Bold"/>
+<ComboBox x:Name="LaunchBox" SelectedIndex="0" Margin="0,4">
+    <ComboBoxItem Content="Eigene EXE des Mods"/>
+    <ComboBoxItem Content="EXE des Hauptspiels verwenden"/>
+    <ComboBoxItem Content="Nur installieren und im Hauptspiel manuell aktivieren"/>
+</ComboBox>
+<TextBlock Text="Mod-EXE relativ zum Installationsziel"/>
+<TextBox x:Name="LauncherBox" Text="Blitzkrieg Launcher.exe" Margin="0,4,0,12"/>
+<StackPanel x:Name="ActivationPanel">
+    <TextBlock Text="Optionale Aktivierung vor dem Start" FontWeight="Bold"/>
+    <TextBlock Text="Dateien aus dem ZIP (ein relativer Pfad pro Zeile, z. B. EnabledMods.txt). Die Dateien werden unter ihrem Dateinamen kopiert." TextWrapping="Wrap"/>
+    <TextBox x:Name="FilesBox" AcceptsReturn="True" Height="60" VerticalScrollBarVisibility="Auto" Margin="0,4"/>
+    <TextBlock Text="Zielverzeichnis für Konfigurationen (leer = Installationsziel, relativ dazu oder absolut)"/>
+    <TextBox x:Name="ActivationBox" Margin="0,4"/>
+</StackPanel>
+</StackPanel>
+</ScrollViewer>
+</DockPanel></Window>

@@ -23,9 +23,9 @@ public partial class MainWindow
 
     private string? FindBaseGameFolder(ModConfiguration config)
     {
-        if (!settings.KnownGames.TryGetValue(config.BaseGameId, out var baseGame)) return null;
         if (settings.InstalledExecutables.TryGetValue(config.BaseGameId, out var exe) && File.Exists(exe))
             return Path.GetDirectoryName(exe);
+        if (!settings.KnownGames.TryGetValue(config.BaseGameId, out var baseGame)) return null;
         var folder = GameExecutableFinder.GetInstallFolder(settings.InstallDirectory, baseGame.Name);
         return Directory.Exists(folder) && GameExecutableFinder.FindBest(folder, baseGame.Name) is not null
             ? folder : null;
@@ -79,11 +79,19 @@ public partial class MainWindow
         var baseFolder = FindBaseGameFolder(config);
         if (baseFolder is null)
         {
-            MessageBox.Show(this, "Das Hauptspiel ist nicht installiert. Bitte zuerst Company of Heroes installieren.",
+            MessageBox.Show(this, "Das Hauptspiel ist nicht installiert. Bitte zuerst das Hauptspiel installieren.",
                 "Hauptspiel fehlt", MessageBoxButton.OK, MessageBoxImage.Warning);
             return false;
         }
-        if (config.InstallerSteps.Length == 0)
+        var target = ModStore.Target(config, baseFolder);
+        if (ModStore.Local.Exists(game.Id)) throw new IOException("Bitte zuerst den vorhandenen Mod deinstallieren.");
+        if (config.InstallMode == "Zip" && MessageBox.Show(this,
+            "ZIP-Inhalt direkt in diesen Ordner installieren?\n" + target +
+            "\n\nAktivierungsordner: " + ModStore.ActivationFolder(config, target) +
+            "\n\nNur Pakete aus vertrauenswürdigen Quellen installieren.",
+            "Mod installieren", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes)
+            return false;
+        if (config.InstallMode == "Installer" && config.InstallerSteps.Length == 0)
         {
             MessageBox.Show(this, "Für diesen Mod wurden noch keine Installationsschritte hinterlegt.",
                 "Mod-Installation", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -105,15 +113,15 @@ public partial class MainWindow
                 }
                 archive.ExtractToDirectory(staging);
             });
-            foreach (var step in config.InstallerSteps)
+            foreach (var step in config.InstallMode == "Installer" ? config.InstallerSteps : Array.Empty<string>())
             {
                 var installer = ResolveWithin(staging, step);
                 if (installer is null || !File.Exists(installer))
                     throw new FileNotFoundException("Installationsschritt nicht im Mod-Paket gefunden: " + step);
                 if (MessageBox.Show(this,
                     "Nächsten Installationsschritt starten?\n\n" + step +
-                    "\n\nInstallationsziel im Assistenten auf den Hauptspielordner setzen:\n" +
-                    baseFolder + "\n\nNach Abschluss des Assistenten mit dem nächsten Schritt fortfahren.",
+                    "\n\nInstallationsziel im Assistenten setzen:\n" +
+                    target + "\n\nNach Abschluss des Assistenten mit dem nächsten Schritt fortfahren.",
                     "Mod installieren", MessageBoxButton.YesNo, MessageBoxImage.Question,
                     MessageBoxResult.No) != MessageBoxResult.Yes) return false;
                 using var process = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(installer)
@@ -128,16 +136,12 @@ public partial class MainWindow
                     "Installationsschritt prüfen", MessageBoxButton.YesNo,
                     MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes) return false;
             }
-            var launcher = ResolveWithin(baseFolder, config.LauncherExe);
-            if (launcher is null || !File.Exists(launcher))
-            {
-                MessageBox.Show(this, "Installationsschritte abgeschlossen, aber die Mod-EXE fehlt:\n" +
-                    config.LauncherExe + "\n\nBitte die Installation prüfen.",
-                    "Mod-EXE fehlt", MessageBoxButton.OK, MessageBoxImage.Warning);
-                return false;
-            }
-            settings.InstalledExecutables[game.Id] = launcher;
+            await Task.Run(() => ModStore.Local.Install(game.Id, config, staging, target));
+            if (config.LaunchMode == "Own")
+                settings.InstalledExecutables[game.Id] = Path.Combine(target, config.LauncherExe);
+            else settings.InstalledExecutables.Remove(game.Id);
             settings.Save();
+            UpdateSelectedGameActions();
             StatusText.Text = "Mod installiert: " + game.Name;
             return true;
         }
@@ -145,5 +149,28 @@ public partial class MainWindow
         {
             try { Directory.Delete(staging, recursive: true); } catch (IOException) { }
         }
+    }
+
+    private async Task RemoveModAsync(GameInfo game, ModStore.Installed mod)
+    {
+        var prompt = mod.Config.InstallMode == "Zip"
+            ? "Nur unveränderte, nicht gemeinsam genutzte Mod-Dateien entfernen?"
+            : "Bitte zuerst den offiziellen Mod-Deinstaller verwenden. Danach nur die Zuordnung und Aktivierungsdaten entfernen?";
+        if (MessageBox.Show(this, prompt, game.Name, MessageBoxButton.YesNo, MessageBoxImage.Question,
+            MessageBoxResult.No) != MessageBoxResult.Yes) return;
+        await Task.Run(() => ModStore.Local.Remove(game.Id));
+        settings.InstalledExecutables.Remove(game.Id);
+        settings.Save();
+        UpdateSelectedGameActions();
+        StatusText.Text = "Mod-Zuordnung entfernt: " + game.Name;
+    }
+
+    private string? ModExecutable(ModStore.Installed mod)
+    {
+        if (mod.Config.LaunchMode == "Own") return Path.Combine(mod.Target, mod.Config.LauncherExe);
+        if (settings.InstalledExecutables.TryGetValue(mod.Config.BaseGameId, out var exe) && File.Exists(exe))
+            return exe;
+        var folder = FindBaseGameFolder(mod.Config);
+        return folder == null ? null : GameExecutableFinder.FindBest(folder, settings.KnownGames[mod.Config.BaseGameId].Name);
     }
 }

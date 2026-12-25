@@ -4,11 +4,16 @@
 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Background="White" BorderBrush="#808080" BorderThickness="2" Padding="14">
 <StackPanel>
 <TextBlock Text="Wozu dient diese Funktion?" FontWeight="Bold" FontSize="15" Margin="0,0,0,8"/>
-<TextBlock Text="Ein Mod ist ein eigener Eintrag in der Spielebibliothek, benötigt aber ein bereits installiertes Hauptspiel. Die Mod-Installer können Dateien in denselben Ordner wie das Hauptspiel installieren. Der Mod erhält anschließend eine eigene Start-EXE." TextWrapping="Wrap" Margin="0,0,0,16"/>
+<TextBlock Text="Ein Mod ist ein eigener Eintrag in der Spielebibliothek, benötigt aber ein bereits installiertes Hauptspiel. Die Mod-Installer können Dateien in denselben Ordner wie das Hauptspiel installieren. Der Start kann über eine eigene EXE oder das Hauptspiel erfolgen. Bei manueller Aktivierung startest du das Hauptspiel selbst." TextWrapping="Wrap" Margin="0,0,0,16"/>
 <TextBlock Text="1. Hauptspiel auswählen" FontWeight="Bold" Margin="0,0,0,6"/>
 <TextBlock Text="Hier das Spiel wählen, auf dem der Mod basiert, z. B. Company of Heroes. Öffne dieses Fenster beim separaten Bibliothekseintrag „Company of Heroes - Blitzkrieg Mod“, nicht beim Hauptspiel selbst. Das Hauptspiel muss auf jedem Client bereits installiert sein." TextWrapping="Wrap" Margin="0,0,0,16"/>
+<TextBlock Text="Direktes ZIP • Beispiel Star Wars Interregnum Beta 2.51" FontWeight="Bold" Margin="0,0,0,6"/>
+<TextBlock TextWrapping="Wrap" Text="Wähle Sins of a Solar Empire: Rebellion und den Windows-Dokumentenordner. Trage diesen Unterordner ein:"/>
+<TextBox IsReadOnly="True" Text="My Games\Ironclad Games\Sins of a Solar Empire Rebellion\Mods-Rebellion v1.85" Margin="0,5"/>
+<TextBlock TextWrapping="Wrap" Margin="0,0,0,12" Text="Wähle ZIP direkt entpacken und EXE des Hauptspiels. Trage EnabledMods.txt als Aktivierungsdatei ein und lasse das Aktivierungsziel leer. Enhanced 4X Mod 1.881, Star Wars Interregnum Beta 2.51 und die Datei müssen direkt im ZIP liegen. Beim Mod-Wechsel wird die zugehörige Datei eingesetzt. Der normale Hauptspielstart stellt die vorherige Konfiguration wieder her. Beende das Spiel vor einem Wechsel."/>
+<TextBlock TextWrapping="Wrap" Margin="0,0,0,12" Text="Bestehende Dateien mit anderem Inhalt blockieren die direkte Installation, außer bei gesicherten Aktivierungsdateien. Bei der Deinstallation bleiben fremde, geänderte und noch gemeinsam genutzte Dateien erhalten. Änderungen an Installationsoptionen gelten nach erneuter Installation."/>
 <TextBlock Text="2. Start-EXE des Mods" FontWeight="Bold" Margin="0,0,0,6"/>
-<TextBlock Text="Relativer Pfad der EXE im Installationsordner des Hauptspiels. Beispiel:" TextWrapping="Wrap"/>
+<TextBlock Text="Relativer Pfad der EXE im gewählten Mod-Zielordner. Beispiel:" TextWrapping="Wrap"/>
 <Border Background="#F0F0F0" Padding="9" Margin="0,5,0,14"><TextBlock Text="Blitzkrieg Launcher.exe" FontFamily="Consolas" FontSize="13"/></Border>
 <TextBlock Text="Wenn die EXE in einem Unterordner liegt, z. B. Mods\Blitzkrieg\Launcher.exe, den Unterordner mit angeben. Keine absoluten Laufwerkspfade verwenden." TextWrapping="Wrap" Margin="0,0,0,16"/>
 <TextBlock Text="3. Installationsschritte" FontWeight="Bold" Margin="0,0,0,6"/>
@@ -18,7 +23,7 @@
 <TextBlock Text="4. ZIP-Ordnerstruktur" FontWeight="Bold" Margin="0,0,0,6"/>
 <TextBlock Text="Wenn im ZIP zuerst ein Ordner „Installer“ liegt, beginnen die Pfade mit „Installer/“. Liegen die EXE-Dateien direkt im ZIP, entfällt „Installer/“. Der Installer des Hauptspiels (setup.exe zusammen mit setup-*.bin) gehört zum separaten Hauptspielpaket. Alle zu einer setup.exe gehörenden BIN-Dateien müssen beim Start in derselben relativen Ordnerstruktur vorhanden sein." TextWrapping="Wrap" Margin="0,0,0,16"/>
 <TextBlock Text="5. Was passiert beim Installieren?" FontWeight="Bold" Margin="0,0,0,6"/>
-<TextBlock Text="Der Launcher lädt das Mod-ZIP herunter, entpackt es vorübergehend und startet die eingetragenen Installer nacheinander. Du bestätigst jeden Schritt. Im Installationsassistenten gegebenenfalls den Ordner des Hauptspiels als Ziel wählen. Nach dem letzten Schritt sucht der Launcher die angegebene Mod-EXE im Hauptspielordner und speichert sie für den getrennten Spielstart." TextWrapping="Wrap" Margin="0,0,0,16"/>
+<TextBlock Text="Der Launcher lädt das Mod-ZIP herunter, entpackt es vorübergehend und startet die eingetragenen Installer nacheinander. Du bestätigst jeden Schritt. Im Installationsassistenten den angezeigten Zielordner wählen. Für die Deinstallation dieser Programme den offiziellen Deinstaller verwenden." TextWrapping="Wrap" Margin="0,0,0,16"/>
 <TextBlock Text="6. Wichtige Hinweise" FontWeight="Bold" Margin="0,0,0,6"/>
 <TextBlock Text="• Die Zuordnung wird auf dem Server gespeichert, die installierten Dateien liegen lokal auf jedem Client.&#10;• Mods mit mehreren Installern müssen als ZIP hochgeladen werden.&#10;• Ein Mod kann gemeinsame Spieldateien verändern. Deshalb löscht der Launcher bei der Mod-Deinstallation nicht automatisch den Hauptspielordner.&#10;• Ein falscher Installationspfad kann dazu führen, dass die Mod-EXE nicht gefunden wird.&#10;• Die Installation von Patches erfolgt nicht automatisch anhand der Versionsnummer." TextWrapping="Wrap" Margin="0,0,0,10"/>
 </StackPanel>

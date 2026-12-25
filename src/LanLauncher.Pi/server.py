@@ -39,7 +39,10 @@ def write_json(path, data):
         temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         os.replace(temp, path)
     finally:
-        temp.unlink(missing_ok=True)
+        try:
+            temp.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def safe_package(root, relative):
@@ -340,6 +343,17 @@ class Handler(BaseHTTPRequestHandler):
                 game = next((g for g in games if g["id"] == game_id), None)
                 if not game:
                     return self.send_json(404, {"error": "Spiel nicht gefunden"})
+                if action == "mod" and value is not None:
+                    if (not isinstance(value, dict) or value.get("baseGameId") == game_id
+                            or not any(g["id"] == value.get("baseGameId") for g in games)
+                            or value.get("target", "Game") not in ("Game", "Documents", "Custom")
+                            or value.get("installMode", "Installer") not in ("Installer", "Zip")
+                            or value.get("launchMode", "Own") not in ("Own", "Base", "Manual")
+                            or (value.get("target") == "Custom" and not value.get("targetPath"))
+                            or (value.get("launchMode") == "Manual" and value.get("activationFiles"))):
+                        raise ValueError("Ungültige Mod-Konfiguration")
+                    value.setdefault("installerSteps", [])
+                    value.setdefault("launcherExe", "")
                 game[field] = value
                 write_json(self.server.catalog_path, games)
             return self.send_json(200, data)

@@ -19,7 +19,7 @@ internal static class LocalGameLibrary
         var local = settings.KnownGames.Values.Where(game =>
         {
             if (remoteIds.Contains(game.Id) || remoteNames.Contains(game.Name.Trim())) return false;
-            if (settings.InstalledExecutables.TryGetValue(game.Id, out var exe) && File.Exists(exe))
+            if (ModStore.Local.Exists(game.Id) || settings.InstalledExecutables.TryGetValue(game.Id, out var exe) && File.Exists(exe))
                 return true;
             var folder = GameExecutableFinder.GetInstallFolder(settings.InstallDirectory, game.Name);
             return GameExecutableFinder.FindBest(folder, game.Name) is not null;
