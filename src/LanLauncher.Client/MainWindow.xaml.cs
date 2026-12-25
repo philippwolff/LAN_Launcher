@@ -650,10 +650,12 @@ public partial class MainWindow : Window
                 {
                     if (localMod != null) await RemoveModAsync(game, localMod);
                     else if (modDetails != null || settings.DownloadedMods.ContainsKey(game.Id) ||
-                             (serverConnected && await GetModAsync(game) != null) ||
-                             settings.InstalledExecutables.Any(pair => pair.Key != game.Id &&
-                                 string.Equals(Path.GetDirectoryName(pair.Value), Path.GetDirectoryName(installedExe), StringComparison.OrdinalIgnoreCase)))
+                             (serverConnected && await GetModAsync(game) != null))
                         MessageBox.Show(this, "Bitte den offiziellen Mod-Deinstaller verwenden. Für diese Installation fehlt ein Dateiverzeichnis.");
+                    else if (settings.SharesInstallationFolder(game, id =>
+                                 ModStore.Local.Exists(id) || settings.DownloadedMods.ContainsKey(id) || LibraryParent(id) != null))
+                        MessageBox.Show(this, "Ein weiterer Eintrag verwendet diesen Installationsordner. Bitte die Zuordnung prüfen. Es wurden keine Dateien gelöscht.",
+                            "Gemeinsamer Installationsordner", MessageBoxButton.OK, MessageBoxImage.Warning);
                     else UninstallGame(game);
                 }
                 catch (Exception ex) { StatusText.Text = "Deinstallation fehlgeschlagen: " + ex.Message; }

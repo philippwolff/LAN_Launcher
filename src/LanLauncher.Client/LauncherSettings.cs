@@ -22,6 +22,25 @@ public sealed class LauncherSettings
     public string DownloadDirectory { get; set; } = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
 
+    internal bool SharesInstallationFolder(LanLauncher.Shared.GameInfo game, Func<string, bool> isMod)
+    {
+        if (!InstalledExecutables.TryGetValue(game.Id, out var exe) || string.IsNullOrWhiteSpace(exe))
+            return false;
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var folder = Path.GetDirectoryName(exe);
+        foreach (var (id, path) in InstalledExecutables)
+        {
+            if (comparer.Equals(id, game.Id) || string.IsNullOrWhiteSpace(path) ||
+                !comparer.Equals(Path.GetDirectoryName(path), folder)) continue;
+
+            // Re-registering a game on another server can assign the same installation a new ID.
+            if (comparer.Equals(path, exe) && KnownGames.TryGetValue(id, out var other) &&
+                comparer.Equals(other.Name.Trim(), game.Name.Trim()) && !isMod(id)) continue;
+            return true;
+        }
+        return false;
+    }
+
     private static string SettingsFile => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
         "LANLauncher", "settings.json");

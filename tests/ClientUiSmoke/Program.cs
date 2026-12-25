@@ -30,6 +30,7 @@ internal static class Program
             Resources = (ResourceDictionary)XamlReader.Parse(dictionary.ToString()) };
         try
         {
+            VerifyUninstallGuard();
             foreach (var severity in Enum.GetValues<LogSeverity>())
                 log.Write(severity, "SMB", "Diagnosebeispiel: Dateiöffnung und ReadAsync; Windows-Kontext verfügbar.", operationId: "Download-123456");
             log.FlushAsync().GetAwaiter().GetResult();
@@ -171,6 +172,30 @@ internal static class Program
             result?.Dispose();
             window.CloseAfterTransfer();
         }
+    }
+
+    private static void VerifyUninstallGuard()
+    {
+        var settings = new LauncherSettings();
+        const string exe = @"C:\LAN\Games\0AD\binaries\system\pyrogenesis.exe";
+        foreach (var id in new[] { "current", "old", "0ad-0119b237" })
+        {
+            settings.KnownGames[id] = new(id, "0AD", "1.1");
+            settings.InstalledExecutables[id] = exe;
+        }
+        var game = settings.KnownGames["current"];
+        if (settings.SharesInstallationFolder(game, _ => false))
+            throw new Exception("Duplicate 0AD registrations blocked the regular uninstaller");
+        if (!settings.SharesInstallationFolder(game, id => id == "old"))
+            throw new Exception("A mod sharing the base executable must remain protected");
+        settings.InstalledExecutables["old"] = Path.ChangeExtension(exe, "other.exe");
+        if (!settings.SharesInstallationFolder(game, _ => false))
+            throw new Exception("Another executable in the same folder must remain protected");
+        settings.InstalledExecutables["old"] = exe;
+        settings.KnownGames["old"] = new("old", "Another Game", "1");
+        if (!settings.SharesInstallationFolder(game, _ => false))
+            throw new Exception("Different game sharing the same executable must remain protected");
+        Console.WriteLine("PASS: 0AD duplicate registrations and shared folder guards.");
     }
 
     private static void VerifyLibrary(bool dark, string output)
