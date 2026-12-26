@@ -194,6 +194,12 @@ internal static class Program
             window.ShowInTaskbar = false;
             window.Show();
             Pump();
+            var foreground = Find<CheckBox>(window) ?? throw new Exception("Missing foreground option");
+            if (!window.Topmost || foreground.IsChecked != true) throw new Exception("Key window not topmost by default");
+            foreground.IsChecked = false;
+            if (window.Topmost) throw new Exception("Cannot disable topmost");
+            foreground.IsChecked = true;
+            if (!window.Topmost) throw new Exception("Cannot restore topmost");
             if (window.FileLabel.Text != "cod4 keys.txt" || window.Contents.Text.Length != 0 ||
                 window.Contents.IsVisible) throw new Exception("Key should be hidden initially");
             void Toggle() => window.Reveal.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
