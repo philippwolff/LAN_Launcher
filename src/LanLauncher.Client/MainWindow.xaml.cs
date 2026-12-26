@@ -1349,6 +1349,12 @@ public partial class MainWindow : Window
                             return;
                         }
                         installers = orderWindow.OrderedInstallers;
+                        using var keyWindow = InstallationKeyWindow.Find(extractionFolder, settings.DarkMode);
+                        if (keyWindow != null)
+                        {
+                            keyWindow.Owner = this;
+                            keyWindow.Show();
+                        }
                         for (var step = 0; step < installers.Length; step++)
                         {
                             var path = installers[step];
@@ -1380,6 +1386,7 @@ public partial class MainWindow : Window
                                 if (continueAfterError != MessageBoxResult.Yes) return;
                             }
                         }
+                        keyWindow?.Dispose();
                         var installedExe = new OpenFileDialog
                         {
                             Title = "Spiel-EXE nach der Installation auswählen",

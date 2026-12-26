@@ -1,0 +1,20 @@
+<Window x:ClassModifier="internal" x:Class="LanLauncher.Client.InstallationKeyWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Installation – Produktschlüssel" Width="430" MinWidth="360"
+        SizeToContent="Height" ResizeMode="CanMinimize" ShowActivated="False">
+    <StackPanel Margin="12">
+        <TextBlock Text="Schlüsseldatei im Installationspaket" FontWeight="Bold"/>
+        <TextBlock x:Name="FileLabel" TextTrimming="CharacterEllipsis" Margin="0,4,0,10"/>
+        <TextBlock Text="Bei der Code-Abfrage kannst du deinen eigenen Produktschlüssel hier nachschlagen und die Gruppen einzeln markieren." TextWrapping="Wrap"/>
+        <TextBox x:Name="Contents" IsReadOnly="True" IsUndoEnabled="False"
+                 FontFamily="Consolas" FontSize="15" Height="155" Margin="0,10,0,0"
+                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                 Visibility="Collapsed"/>
+        <DockPanel Margin="0,12,0,0" LastChildFill="False">
+            <Button x:Name="Reveal" Content="Datei anzeigen" Click="Toggle_Click" MinWidth="130" DockPanel.Dock="Left"/>
+            <CheckBox Content="Im Vordergrund" VerticalAlignment="Center" DockPanel.Dock="Right"
+                      IsChecked="{Binding Topmost, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
+        </DockPanel>
+    </StackPanel>
+</Window>

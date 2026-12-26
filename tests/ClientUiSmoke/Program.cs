@@ -94,6 +94,7 @@ internal static class Program
                 VerifyInstallerWindow(dark, output);
                 VerifyModDialog(dark, output);
                 VerifyLibrary(dark, output);
+                VerifyKeyWindow(dark, output);
             }
             return 0;
         }
@@ -172,6 +173,45 @@ internal static class Program
             result?.Dispose();
             window.CloseAfterTransfer();
         }
+    }
+
+    private static void VerifyKeyWindow(bool dark, string output)
+    {
+        var root = Directory.CreateTempSubdirectory("LanKeyTest-").FullName;
+        try
+        {
+            File.WriteAllText(Path.Combine(root, "README.txt"), "readme");
+            File.WriteAllText(Path.Combine(root, "keygen.exe"), "");
+            if (InstallationKeyWindow.Find(root, dark) != null) throw new Exception("Unrelated file detected");
+            var nested = Directory.CreateDirectory(Path.Combine(root, "Install")).FullName;
+            File.WriteAllText(Path.Combine(nested, "CD-KEY.TXT"), "nested");
+            using (var nestedWindow = InstallationKeyWindow.Find(root, dark))
+                if (nestedWindow == null) throw new Exception("Nested key file missing");
+            var file = Path.Combine(root, "cod4 keys.txt");
+            File.WriteAllText(file, "TEST TEST DEMO ONLY 0000");
+            using var window = InstallationKeyWindow.Find(root, dark) ?? throw new Exception("Key file missing");
+            window.Left = window.Top = -20000;
+            window.ShowInTaskbar = false;
+            window.Show();
+            Pump();
+            if (window.FileLabel.Text != "cod4 keys.txt" || window.Contents.Text.Length != 0 ||
+                window.Contents.IsVisible) throw new Exception("Key should be hidden initially");
+            void Toggle() => window.Reveal.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Toggle();
+            Pump();
+            if (!window.Contents.IsVisible || !window.Contents.IsReadOnly || window.Contents.Text != "TEST TEST DEMO ONLY 0000")
+                throw new Exception("Read-only preview failed");
+            SavePreview(window, Path.Combine(output, dark ? "keys-dark.png" : "keys-light.png"));
+            Toggle();
+            if (window.Contents.Text.Length != 0 || window.Contents.IsVisible) throw new Exception("Hide failed");
+            File.WriteAllText(file, new string('A', 65537));
+            Toggle();
+            if (!window.Contents.Text.Contains("64 KB")) throw new Exception("Size limit missing");
+            window.Close();
+            if (window.Contents.Text.Length != 0) throw new Exception("Window retained text");
+            Console.WriteLine($"PASS: {(dark ? "Dark" : "Light")} optional setup key file, privacy and size limit.");
+        }
+        finally { Directory.Delete(root, true); }
     }
 
     private static void VerifyUninstallGuard()
