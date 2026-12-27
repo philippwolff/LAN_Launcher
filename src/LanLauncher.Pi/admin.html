@@ -23,6 +23,12 @@ table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:10px 6px
 <section class="card"><h2>Spielebibliothek</h2><div id="count" class="value">–</div><p class="small">Registrierte Spiele und Mods</p></section>
 <section class="card"><h2>Aktive Verbindungen</h2><table><thead><tr><th>Name</th><th>Status</th></tr></thead><tbody id="players"></tbody></table></section>
 <section class="card"><h2>Spiele auf dem Server</h2><table><thead><tr><th>Spiel</th><th>Version</th><th>Aktionen</th></tr></thead><tbody id="games"></tbody></table></section>
+<section class="card" id="usagePanel" hidden style="grid-column:1/-1">
+<div class="row"><h2 style="margin:0">Genutzte Produktschlüssel</h2><button id="reloadUsage">Neu laden</button><button id="hideUsage">Schließen</button></div>
+<p id="usageStatus" role="status"></p>
+<table><thead><tr><th>Zeile im ZIP</th><th>Key-Endung</th><th>Referenz</th></tr></thead><tbody id="usedKeys"></tbody></table>
+<p class="small">Jeder Eintrag wurde im Launcher als genutzt markiert. Fehlt die passende Zeile im aktuellen Paket, bleibt die Referenz sichtbar.</p>
+</section>
 <section class="card" id="editor" hidden><h2>Spiel bearbeiten</h2><form id="editForm" class="edit-fields">
 <label>Spielname<input id="editName" required maxlength="150"></label>
 <label>Version<input id="editVersion" required maxlength="60"></label>

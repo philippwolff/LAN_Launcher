@@ -22,6 +22,18 @@ try
     var marks = Enumerable.Range(0, 4).AsParallel().Select(_ => usage.ReadOrMark("sins", hash)).ToArray();
     Check(marks.Count(m => !m.AlreadyUsed) == 1 && usage.ReadOrMark("other", null).Used.Length == 0 &&
         new KeyUsageCatalog(server).ReadOrMark("sins", null).Used.SequenceEqual([hash]), "Atomic usage and restart");
+    var package = Path.Combine(root, "keys.zip");
+    using (var zip = ZipFile.Open(package, ZipArchiveMode.Create))
+    {
+        using var writer = new StreamWriter(zip.CreateEntry("cod4 keys.txt").Open());
+        writer.Write("UNUSED 1234\n\nDemo-Key 4321\n");
+    }
+    var marked = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData("DEMOKEY4321"u8));
+    usage.ReadOrMark("sins", marked);
+    var overview = usage.Describe("sins", package);
+    Check(overview.Length == 2 && overview[0] == new KeyUsageCatalog.UsedKey(3, "4321", marked[..12]) &&
+        overview[1].Line == null && usage.Describe("sins", null).All(x => x.Suffix == null),
+        "Windows masked key view and missing ZIP");
     new ModCatalog(server).Set("a", config);
     Check(JsonSerializer.Serialize(new ModCatalog(server).Get("a")) == JsonSerializer.Serialize(config), "Windows server persistence");
     var legacy = JsonSerializer.Deserialize<ModConfiguration>("""{"BaseGameId":"base","LauncherExe":"Mod.exe","InstallerSteps":["setup.exe"]}""")!;

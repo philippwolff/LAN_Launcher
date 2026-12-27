@@ -84,6 +84,14 @@ app.MapGet("/admin", (HttpContext context) =>
     var file = Path.Combine(AppContext.BaseDirectory, "wwwroot", "admin.html");
     return Results.File(file, "text/html; charset=utf-8");
 });
+app.MapGet("/api/admin/games/{id}/used-keys", (HttpContext context, string id, KeyUsageCatalog usage) =>
+{
+    context.Response.Headers.CacheControl = "no-store";
+    if (!IsLocal(context)) return Results.StatusCode(403);
+    if (!IsAdmin(context.Request)) return Results.Unauthorized();
+    if (!catalog.List().Any(g => g.Id == id)) return Results.NotFound();
+    return Results.Ok(usage.Describe(id, catalog.Package(id)?.Path));
+});
 app.MapGet("/api/admin/dashboard", (HttpContext context) =>
 {
     if (!IsLocal(context)) return Results.StatusCode(403);

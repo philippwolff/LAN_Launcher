@@ -56,9 +56,39 @@ function renderGames(games) {
         byId("message").textContent = "Spiel aus dem Katalog entfernt. NAS-Datei wurde nicht gelöscht.";
       } catch (error) { byId("message").textContent = error.message; }
     });
-    actions.append(edit, remove);
+    const keys = document.createElement("button");
+    keys.textContent = "Genutzte Keys";
+    keys.addEventListener("click", () => showUsage(game));
+    actions.append(keys, edit, remove);
   }
 }
+let usageRequest = 0;
+function hideUsage() {
+  usageRequest++;
+  byId("usagePanel").hidden = true;
+  byId("usedKeys").replaceChildren();
+  byId("usageStatus").textContent = "";
+}
+async function showUsage(game) {
+  const request = ++usageRequest;
+  const panel = byId("usagePanel");
+  panel.hidden = false;
+  byId("usedKeys").replaceChildren();
+  byId("usageStatus").textContent = game.name + " · Markierungen werden geladen …";
+  byId("reloadUsage").onclick = () => showUsage(game);
+  panel.scrollIntoView({block: "nearest"});
+  try {
+    const rows = await adminRequest("/api/admin/games/" + encodeURIComponent(game.id) + "/used-keys", "GET");
+    if (request !== usageRequest) return;
+    byId("usageStatus").textContent = game.name + " · " + rows.length + " als genutzt markiert";
+    table("usedKeys", rows.map(r => ({...r, suffix: r.suffix ? "•••• " + r.suffix : "–"})),
+          ["line", "suffix", "reference"]);
+  } catch (error) {
+    if (request === usageRequest) byId("usageStatus").textContent = error.message;
+  }
+}
+byId("hideUsage").onclick = hideUsage;
+byId("key").addEventListener("input", hideUsage);
 function closeEditor() {
   editingId = null;
   byId("editor").hidden = true;
@@ -94,6 +124,7 @@ byId("editForm").addEventListener("submit", async event => {
   } catch (error) { byId("message").textContent = error.message; }
 });
 async function refresh() {
+  hideUsage();
   const key = byId("key").value;
   if (!key) { byId("message").textContent = "Bitte Admin-Schlüssel eingeben."; return; }
   byId("message").textContent = "Daten werden geladen …";

@@ -15,6 +15,7 @@ import re
 import secrets
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
@@ -54,11 +55,42 @@ def safe_package(root, relative):
     ):
         raise ValueError("Ungültiger Paketpfad.")
     path = root.joinpath(*parts).resolve()
-    if not path.is_relative_to(root.resolve()) or path.suffix.lower() not in (".zip", ".exe"):
+    path.relative_to(root.resolve())  # Raises ValueError for links outside the NAS root.
+    if path.suffix.lower() not in (".zip", ".exe"):
         raise ValueError("Ungültiger Paketpfad.")
     if not path.is_file():
         raise FileNotFoundError("Paket auf der NAS nicht gefunden.")
     return path
+
+
+def used_keys(root, game, used):
+    """Match the client's file selection and normalization without extracting the package."""
+    matches = {}
+    if used:
+        try:
+            path = safe_package(root, game.get("relativePath"))
+            if path.suffix.lower() == ".zip":
+                with zipfile.ZipFile(path) as archive:
+                    names = ("key", "keys", "cdkey", "cdkeys", "serial", "serials",
+                             "productkey", "produktschlüssel")
+                    files = [f for f in archive.infolist() if f.filename.lower().endswith(".txt")
+                             and re.split(r"[ /\\_.-]", f.filename[:-4].lower())[-1] in names]
+                    entry = min(files, key=lambda f: (f.filename.replace("\\", "/").count("/"),
+                                                       f.filename.upper()), default=None)
+                    if entry and entry.file_size <= 65536 and entry.compress_size <= 131072:
+                        with archive.open(entry) as stream:
+                            raw = stream.read(65537)
+                        encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+                        for number, line in enumerate(raw.decode(encoding).splitlines(), 1):
+                            key = re.sub(r"[\s-]", "", line).upper()
+                            digest = hashlib.sha256(key.encode()).hexdigest().upper()
+                            if digest in used:
+                                matches.setdefault(digest, {"line": number,
+                                    "suffix": key[-4:] if len(key) >= 8 else None})
+        except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError):
+            pass  # The usage list remains useful even if the package is unavailable.
+    rows = [dict(matches.get(digest, {}), reference=digest[:12]) for digest in sorted(used)]
+    return sorted(rows, key=lambda row: row.get("line", 65537))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -145,6 +177,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urlsplit(self.path).path
+        usage_match = re.fullmatch(r"/api/admin/games/([^/]+)/used-keys", path)
+        if usage_match:
+            if not self.authorized():
+                return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
+            game_id = unquote(usage_match.group(1))
+            game = self.game(game_id)
+            if not game:
+                return self.send_json(404, {"error": "Spiel nicht gefunden"})
+            store = self.server.catalog_path.with_name("key-usage.json")
+            used = set(read_json(store, {}).get(game_id, []))
+            return self.send_json(200, used_keys(self.server.root, game, used))
         if path == "/admin":
             page = Path(__file__).with_name("admin.html")
             if not page.is_file():
