@@ -246,6 +246,29 @@ class Handler(BaseHTTPRequestHandler):
                         "gameId": None, "seen": time.monotonic()
                     }
                 return self.send_json(200, {"name": name, "role": ("Admin" if self.authorized() else "User"), "clientId": client_id})
+            usage = re.fullmatch(r"/api/games/([^/]+)/key-usage", path)
+            if usage:
+                game_id = unquote(usage.group(1))
+                if not isinstance(data, dict) or not isinstance(data.get("clientId"), str):
+                    return self.send_json(400, {})
+                fingerprint = data.get("fingerprint")
+                if fingerprint is not None and (not isinstance(fingerprint, str)
+                                                or not re.fullmatch("[0-9A-F]{64}", fingerprint)):
+                    return self.send_json(400, {})
+                with LOCK:
+                    player = PLAYERS.get(data["clientId"])
+                    if not player or time.monotonic() - player["seen"] >= 45:
+                        return self.send_json(401, {})
+                    if not self.game(game_id):
+                        return self.send_json(404, {})
+                    store = self.server.catalog_path.with_name("key-usage.json")
+                    games = read_json(store, {})
+                    used = games.setdefault(game_id, [])
+                    duplicate = fingerprint in used
+                    if fingerprint and not duplicate:
+                        used.append(fingerprint)
+                        write_json(store, games)
+                return self.send_json(200, {"used": used, "alreadyUsed": duplicate})
             if path == "/api/status":
                 client_id, status = data.get("clientId"), data.get("status")
                 if status not in ("Online", "Im Spiel"):

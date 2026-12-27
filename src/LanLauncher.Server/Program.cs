@@ -25,6 +25,7 @@ builder.Services.AddSingleton<GameTagCatalog>();
 builder.Services.AddSingleton<GameStartNoticeCatalog>();
 builder.Services.AddSingleton<GameTestCatalog>();
 builder.Services.AddSingleton<ModCatalog>();
+builder.Services.AddSingleton<KeyUsageCatalog>();
 builder.Services.AddSingleton<ServerLibraryService>();
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 20L * 1024 * 1024 * 1024);
 builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options => options.MultipartBodyLengthLimit = 20L * 1024 * 1024 * 1024);
@@ -304,6 +305,15 @@ app.MapPost("/api/join", (JoinRequest req) =>
         return Results.Conflict("Benutzername ist bereits online.");
     players[req.ClientId] = (new PlayerInfo(name, "User", "Online"), DateTimeOffset.UtcNow);
     return Results.Ok(new JoinResponse(name, "User", req.ClientId));
+});
+app.MapPost("/api/games/{id}/key-usage", (string id, KeyUsageRequest req, KeyUsageCatalog usage) =>
+{
+    if (string.IsNullOrEmpty(req.ClientId) || !players.TryGetValue(req.ClientId, out var current) ||
+        DateTimeOffset.UtcNow - current.Seen >= TimeSpan.FromSeconds(45)) return Results.Unauthorized();
+    if (!catalog.List().Any(g => g.Id == id)) return Results.NotFound();
+    if (req.Fingerprint is { } hash && (hash.Length != 64 || !hash.All(char.IsAsciiHexDigitUpper)))
+        return Results.BadRequest();
+    return Results.Ok(usage.ReadOrMark(id, req.Fingerprint));
 });
 app.MapPost("/api/status", (StatusRequest req) =>
 {

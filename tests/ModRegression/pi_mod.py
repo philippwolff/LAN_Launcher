@@ -31,5 +31,17 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             with urlopen(url + "games/mod/mod", timeout=5) as response:
                 assert json.load(response) == config
         print("PASS: Python server legacy and extended mod settings")
+        def post(path, data):
+            req = Request(url + path, data=json.dumps(data).encode(), headers={"Content-Type": "application/json"})
+            with urlopen(req, timeout=5) as response:
+                return json.load(response)
+        for user in ["one", "two"]:
+            post("join", dict(name=user, clientId=user))
+        route = "games/sins/key-usage"
+        assert not post(route, dict(clientId="one", fingerprint="A"*64))["alreadyUsed"]
+        assert post(route, dict(clientId="two"))["used"] == ["A"*64]
+        assert post(route, dict(clientId="two", fingerprint="A"*64))["alreadyUsed"]
+        assert not post("games/mod/key-usage", dict(clientId="two"))["used"]
+        print("PASS: Python key usage across two players and games")
     finally:
         http.shutdown()

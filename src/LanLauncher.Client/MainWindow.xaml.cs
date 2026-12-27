@@ -1352,6 +1352,17 @@ public partial class MainWindow : Window
                         using var keyWindow = InstallationKeyWindow.Find(extractionFolder, settings.DarkMode);
                         if (keyWindow != null)
                         {
+                            if (serverConnected && server != null)
+                            {
+                                var endpoint = server + "/api/games/" + Uri.EscapeDataString(game.Id) + "/key-usage";
+                                keyWindow.SyncUsage = async fingerprint =>
+                                {
+                                    using var reply = await http.PostAsJsonAsync(endpoint, new KeyUsageRequest(clientId, fingerprint));
+                                    reply.EnsureSuccessStatusCode();
+                                    return await reply.Content.ReadFromJsonAsync<KeyUsageResponse>()
+                                        ?? throw new InvalidDataException();
+                                };
+                            }
                             keyWindow.Owner = this;
                             keyWindow.Show();
                         }

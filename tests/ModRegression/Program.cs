@@ -17,6 +17,11 @@ try
     var config = new ModConfiguration("sins", "", [], "Documents",
         @"My Games\Ironclad Games\Sins of a Solar Empire Rebellion\Mods-Rebellion v1.85", "Zip", "Base", ["EnabledMods.txt"]);
     var server = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["StoragePath"] = root }).Build();
+    var usage = new KeyUsageCatalog(server);
+    var hash = new string('A', 64);
+    var marks = Enumerable.Range(0, 4).AsParallel().Select(_ => usage.ReadOrMark("sins", hash)).ToArray();
+    Check(marks.Count(m => !m.AlreadyUsed) == 1 && usage.ReadOrMark("other", null).Used.Length == 0 &&
+        new KeyUsageCatalog(server).ReadOrMark("sins", null).Used.SequenceEqual([hash]), "Atomic usage and restart");
     new ModCatalog(server).Set("a", config);
     Check(JsonSerializer.Serialize(new ModCatalog(server).Get("a")) == JsonSerializer.Serialize(config), "Windows server persistence");
     var legacy = JsonSerializer.Deserialize<ModConfiguration>("""{"BaseGameId":"base","LauncherExe":"Mod.exe","InstallerSteps":["setup.exe"]}""")!;

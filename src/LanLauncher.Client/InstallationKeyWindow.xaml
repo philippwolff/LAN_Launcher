@@ -1,19 +1,42 @@
 <Window x:ClassModifier="internal" x:Class="LanLauncher.Client.InstallationKeyWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Installation – Produktschlüssel" Width="430" MinWidth="360"
+        Title="Installation – Produktschlüssel" Width="510" MinWidth="400"
         SizeToContent="Height" ResizeMode="CanMinimize" ShowActivated="False" Topmost="True">
     <StackPanel Margin="12">
         <TextBlock Text="Schlüsseldatei im Installationspaket" FontWeight="Bold"/>
         <TextBlock x:Name="FileLabel" TextTrimming="CharacterEllipsis" Margin="0,4,0,10"/>
         <TextBlock Text="Bei der Code-Abfrage kannst du deinen eigenen Produktschlüssel hier nachschlagen und die Gruppen einzeln markieren." TextWrapping="Wrap"/>
-        <TextBox x:Name="Contents" IsReadOnly="True" IsUndoEnabled="False"
-                 FontFamily="Consolas" FontSize="15" Height="155" Margin="0,10,0,0"
-                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                 Visibility="Collapsed"/>
+        <StackPanel x:Name="Details" Visibility="Collapsed">
+            <ListBox x:Name="Contents" Height="214" Margin="0,10,0,6" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Orientation="Horizontal" Margin="4,2">
+                            <CheckBox Content="Genutzt" Width="90" VerticalAlignment="Center"
+                                      IsChecked="{Binding Used, Mode=OneWay}" IsEnabled="{Binding CanMark}"
+                                      Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                      Click="Mark_Click"/>
+                            <TextBox Text="{Binding Line, Mode=OneWay}" IsReadOnly="True" IsUndoEnabled="False"
+                                     Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                                     Background="Transparent" BorderThickness="0" FontFamily="Consolas" FontSize="15"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+            <TextBlock x:Name="UsageStatus" TextWrapping="Wrap"/>
+        </StackPanel>
         <DockPanel Margin="0,12,0,0" LastChildFill="False">
             <Button x:Name="Reveal" Content="Datei anzeigen" Click="Toggle_Click" MinWidth="130" DockPanel.Dock="Left"/>
-            <CheckBox Content="Im Vordergrund" VerticalAlignment="Center" DockPanel.Dock="Right"
+            <CheckBox x:Name="ForegroundOption" Content="Im Vordergrund" VerticalAlignment="Center" DockPanel.Dock="Right"
                       IsChecked="{Binding Topmost, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
         </DockPanel>
     </StackPanel>
