@@ -4,7 +4,7 @@
 Game files are NEVER streamed by this process: Windows clients fetch them via SMB.
 """
 import argparse
-import html
+from contextlib import nullcontext
 import shutil
 import hashlib
 import hmac
@@ -19,8 +19,8 @@ import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
-DEFAULT_ROOT = Path("/mnt/lanlauncher-nas")
-DEFAULT_SHARE = r"\\192.168.68.250\Daten"
+import nas
+
 GAME_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 PLAYERS = {}
 LOCK = threading.RLock()
@@ -28,16 +28,19 @@ LOCK = threading.RLock()
 
 def read_json(path, default):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
+        with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), encoding="utf-8") as stream:
+            return json.load(stream)
     except FileNotFoundError:
         return default
 
 
 def write_json(path, data):
-    path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(path.name + "." + secrets.token_hex(6) + ".tmp")
+    stream = temp.open("x", encoding="utf-8")
     try:
-        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        with stream:
+            json.dump(data, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
         os.replace(temp, path)
     finally:
         try:
@@ -51,7 +54,7 @@ def safe_package(root, relative):
         raise ValueError("Paketpfad muss relativ sein und '/' verwenden.")
     parts = relative.split("/")
     if len(parts) < 2 or parts[0] not in ("Games", "Mods") or any(
-        p in ("", ".", "..") or ":" in p for p in parts
+        not p or p.endswith((" ", ".")) or ":" in p or any(ord(c) < 32 for c in p) for p in parts
     ):
         raise ValueError("Ungültiger Paketpfad.")
     path = root.joinpath(*parts).resolve()
@@ -175,12 +178,67 @@ class Handler(BaseHTTPRequestHandler):
     def game(self, game_id):
         return next((g for g in self.games() if g.get("id") == game_id), None)
 
-    def do_GET(self):
+    def nas_request(self, path, manager):
+        if not manager:
+            return self.send_json(409, {"error": "NAS-Verwaltung benötigt den installierten Linux-Dienst."})
+        if self.command == "GET" and path == "/api/admin/nas":
+            return self.send_json(200, manager.status())
+        if self.command != "POST" or path not in ("/api/admin/nas/test", "/api/admin/nas/apply"):
+            return self.send_json(404, {"error": "Unbekannte NAS-Aktion"})
+        config = nas.Config.parse(self.body())
+        if path.endswith("/test"):
+            nas.helper("test", config)
+            return self.send_json(200, {"unc": config.unc, "message":
+                "SMB-Anmeldung, Zielordner, Games, Mods, catalog.json und Lese-/Schreibrechte geprüft."})
+        manager.apply(config)
+        return self.send_json(200, {"unc": config.unc, "message": "NAS-Konfiguration übernommen."})
+
+    def dispatch(self):
         path = urlsplit(self.path).path
+        manager = getattr(self.server, "nas", None)
+        try:
+            if path.startswith("/api/admin/") and not self.authorized():
+                return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
+            if path == "/api/admin/nas" or path.startswith("/api/admin/nas/"):
+                return self.nas_request(path, manager)
+            data = self.body() if self.command in ("POST", "PUT") else None
+            if self.command == "POST" and not isinstance(data, dict):
+                raise ValueError("JSON-Objekt erwartet.")
+            if path == "/api/transfers" and self.command == "POST" and manager:
+                client = data.get("clientId")
+                with LOCK:
+                    if not isinstance(client, str) or client not in PLAYERS:
+                        return self.send_json(401, {"error": "Client nicht angemeldet."})
+                manager.transfer(client, data.get("token"), data.get("active"), data.get("smbShare"))
+                return self.send_json(200, {})
+            # Keep the dashboard login and NAS controls available even when CIFS is offline.
+            storage = manager and (path in ("/api/capabilities", "/api/games", "/api/admin/dashboard")
+                                   or path.startswith(("/api/games/", "/api/admin/games/")))
+            with manager.access() if storage else nullcontext():
+                config = nas.current() if storage else None
+                if config:
+                    nas.ensure_mounted(config)
+                if self.command == "POST":
+                    return self.post(path, data)
+                if self.command == "PUT":
+                    return self.put(path, data)
+                if self.command == "DELETE":
+                    return self.delete(path)
+                return self.get(path, config)
+        except nas.Busy as exc:
+            return self.send_json(409, {"error": str(exc)})
+        except nas.NasError as exc:
+            return self.send_json(400 if path.startswith("/api/admin/nas") else 503, {"error": str(exc)})
+        except (ValueError, RecursionError):
+            return self.send_json(400, {"error": "Ungültige JSON-Daten."})
+        except OSError:
+            return self.send_json(503, {"error": "NAS nicht erreichbar oder Zugriff verweigert."})
+
+    do_GET = do_POST = do_DELETE = do_PUT = dispatch
+
+    def get(self, path, config):
         usage_match = re.fullmatch(r"/api/admin/games/([^/]+)/used-keys", path)
         if usage_match:
-            if not self.authorized():
-                return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
             game_id = unquote(usage_match.group(1))
             game = self.game(game_id)
             if not game:
@@ -207,8 +265,6 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
         if path == "/api/admin/dashboard":
-            if not self.authorized():
-                return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
             usage = shutil.disk_usage(self.server.root)
             with LOCK:
                 now = time.monotonic()
@@ -227,7 +283,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200, {"status": "ok", "service": "LAN Launcher Pi"})
         if path == "/api/capabilities":
             return self.send_json(200, {
-                "protocolVersion": 1, "downloadMode": "smb", "smbShare": self.server.smb_share
+                "protocolVersion": 1, "downloadMode": "smb", "transferLeases": config is not None,
+                "smbShare": config.unc if config else self.server.smb_share
             })
         if path == "/api/games":
             return self.send_json(200, [
@@ -242,8 +299,7 @@ class Handler(BaseHTTPRequestHandler):
                     for v in PLAYERS.values() if now - v["seen"] < 45
                 ])
         if path == "/api/admin/check":
-            return self.send_json(200 if self.authorized() else 401,
-                                  {"status": "authorized"} if self.authorized() else {"error": "Unauthorized"})
+            return self.send_json(200, {"status": "authorized"})
         match = re.fullmatch(r"/api/games/([^/]+)/([^/]+)", path)
         if match:
             game_id, action = unquote(match.group(1)), match.group(2)
@@ -272,10 +328,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(409, {"error": "NAS-Server: Pakete ausschließlich per SMB abrufen"})
         return self.send_json(404, {"error": "Unbekannter Endpunkt"})
 
-    def do_POST(self):
-        path = urlsplit(self.path).path
+    def post(self, path, data):
         try:
-            data = self.body()
             if path == "/api/join":
                 name, client_id = str(data.get("name", "")).strip(), str(data.get("clientId", ""))
                 if not 2 <= len(name) <= 32 or not client_id or len(client_id) > 128:
@@ -324,8 +378,6 @@ class Handler(BaseHTTPRequestHandler):
                                               seen=time.monotonic())
                 return self.send_json(200, {})
             if path == "/api/admin/games/register":
-                if not self.authorized():
-                    return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
                 game_id = data.get("id")
                 if not isinstance(game_id, str) or not GAME_ID.fullmatch(game_id):
                     return self.send_json(400, {"error": "Ungültige Spiel-ID"})
@@ -348,12 +400,10 @@ class Handler(BaseHTTPRequestHandler):
         except FileNotFoundError as exc:
             return self.send_json(404, {"error": str(exc)})
 
-    def do_DELETE(self):
-        match = re.fullmatch(r"/api/admin/games/([^/]+)", urlsplit(self.path).path)
+    def delete(self, path):
+        match = re.fullmatch(r"/api/admin/games/([^/]+)", path)
         if not match:
             return self.send_json(404, {"error": "Unbekannter Endpunkt"})
-        if not self.authorized():
-            return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
         game_id = unquote(match.group(1))
         with LOCK:
             games = self.games()
@@ -364,14 +414,10 @@ class Handler(BaseHTTPRequestHandler):
         # Keep NAS packages untouched to avoid accidental irreversible deletion.
         return self.send_json(200, {"removed": game_id, "packageDeleted": False})
 
-    def do_PUT(self):
-        path = urlsplit(self.path).path
+    def put(self, path, data):
         metadata_match = re.fullmatch(r"/api/admin/games/([^/]+)/metadata", path)
         if metadata_match:
-            if not self.authorized():
-                return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
             try:
-                data = self.body()
                 if not isinstance(data, dict):
                     raise ValueError("Ungültige Metadaten.")
                 name, version, description = data.get("name"), data.get("version"), data.get("description")
@@ -395,10 +441,7 @@ class Handler(BaseHTTPRequestHandler):
         match = re.fullmatch(r"/api/admin/games/([^/]+)/(test-status|start-notice|tags|mod|launch-options|launch-path)", path)
         if not match:
             return self.send_json(404, {"error": "Unbekannter Endpunkt"})
-        if not self.authorized():
-            return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
         try:
-            data = self.body()
             game_id, action = unquote(match.group(1)), match.group(2)
             field = {"test-status": "testStatus", "start-notice": "startNotice",
                      "tags": "tags", "mod": "mod", "launch-options": "launchPaths",
@@ -431,13 +474,18 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
-    parser.add_argument("--smb-share", default=DEFAULT_SHARE)
+    parser.add_argument("--root", type=Path, default=nas.ROOT)
+    parser.add_argument("--smb-share")
+    parser.add_argument("--manage-nas", action="store_true")
     parser.add_argument("--admin-key-file", type=Path, required=True)
     args = parser.parse_args()
-    if not args.root.is_dir() or not (args.root / "Games").is_dir() or not (args.root / "Mods").is_dir():
+    if args.manage_nas and os.geteuid() == 0:
+        parser.error("Die NAS-Verwaltung muss unter einem unprivilegierten Benutzer laufen.")
+    if args.manage_nas and (args.root != nas.ROOT or args.smb_share is not None):
+        parser.error("--manage-nas nutzt ausschließlich den festen Mountpunkt und /etc/fstab.")
+    if not args.manage_nas and (not (args.root / "Games").is_dir() or not (args.root / "Mods").is_dir()):
         parser.error("NAS nicht eingebunden oder Games/Mods fehlen. Server wird nicht gestartet.")
-    if not args.smb_share.startswith("\\\\"):
+    if args.smb_share is not None and not args.smb_share.startswith("\\\\"):
         parser.error("SMB-Freigabe muss ein UNC-Pfad sein.")
     if not args.admin_key_file.is_file():
         parser.error("Admin-Schlüsseldatei fehlt.")
@@ -446,9 +494,11 @@ def main():
         parser.error("Admin-Schlüssel muss mindestens 8 Zeichen haben.")
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     server.daemon_threads = True
-    server.root = args.root.resolve()
+    server.nas = nas.Manager() if args.manage_nas else None
+    server.root = args.root if args.manage_nas else args.root.resolve()
     server.catalog_path = args.root / "catalog.json"
-    server.smb_share = args.smb_share.rstrip("\\")
+    if not args.manage_nas:
+        server.smb_share = (args.smb_share or nas.DEFAULT.unc).rstrip("\\")
     server.admin_key = True
     server.admin_digest = hashlib.sha256(key.encode()).digest()
     print(f"LAN Launcher Pi läuft auf {args.host}:{args.port}; NAS: {args.root}", flush=True)

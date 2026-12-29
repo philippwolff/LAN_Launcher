@@ -1,0 +1,15 @@
+[Unit]
+Description=LAN Launcher NAS management request
+
+[Service]
+Type=exec
+User=root
+ExecStart=/usr/bin/python3 -EsB /opt/lanlauncher-pi/nas_helper.py
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+UMask=0077
+NoNewPrivileges=true
+RuntimeMaxSec=9min
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SETPCAP

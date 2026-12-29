@@ -39,7 +39,7 @@ internal static class NasCredentialStore
     private static extern void CredFree(IntPtr credential);
 
     private static string Target(string share, bool admin) =>
-        "LANLauncher:" + share.TrimEnd('\\') + ":" + (admin ? "launcher_admin" : "launcher_reader");
+        "LANLauncher:" + NasShareConnection.ShareRoot(share) + ":" + (admin ? "launcher_admin" : "launcher_reader");
 
     internal static string? Read(string share, bool admin)
     {

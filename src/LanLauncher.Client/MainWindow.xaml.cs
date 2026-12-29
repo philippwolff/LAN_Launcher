@@ -1041,6 +1041,9 @@ public partial class MainWindow : Window
             var capabilities = await ServerTransferResolver.DetectAsync(capabilityClient, server!, popup.Cancellation);
             if (capabilities.DownloadMode == "smb")
             {
+                await using var lease = capabilities.TransferLeases
+                    ? await NasTransferLease.StartAsync(capabilityClient, server!, clientId, capabilities.SmbShare!, popup.Cancellation)
+                    : null;
                 await EnsureNasConnectedWithPromptAsync(capabilities.SmbShare!, admin: true, popup.Cancellation, popup.SetStatus, "Upload");
                 popup.Cancellation.ThrowIfCancellationRequested();
                 var gameId = Guid.NewGuid().ToString("N");
@@ -1061,6 +1064,8 @@ public partial class MainWindow : Window
                 var target = ServerTransferResolver.ResolveSmbPackagePath(capabilities, relativePath);
                 var tempTarget = target + ".uploading-" + Guid.NewGuid().ToString("N");
                 var registered = false;
+                var createdTemp = false;
+                var moved = false;
                 try
                 {
                     // Files go directly from the admin PC to the NAS, never through the Pi.
@@ -1071,6 +1076,7 @@ public partial class MainWindow : Window
                     await using (var destination = new FileStream(tempTarget, FileMode.CreateNew,
                         FileAccess.Write, FileShare.None, 128 * 1024, useAsync: true))
                     {
+                        createdTemp = true;
                         var buffer = new byte[128 * 1024];
                         long sent = 0;
                         int read;
@@ -1084,6 +1090,7 @@ public partial class MainWindow : Window
                     }
                     popup.Cancellation.ThrowIfCancellationRequested();
                     File.Move(tempTarget, target);
+                    moved = true;
                     }
                     catch (UnauthorizedAccessException ex)
                     {
@@ -1121,9 +1128,9 @@ public partial class MainWindow : Window
                 }
                 finally
                 {
-                    if (File.Exists(tempTarget)) File.Delete(tempTarget);
+                    if (createdTemp && !moved && File.Exists(tempTarget)) File.Delete(tempTarget);
                     // If registration failed, remove the unregistered final package.
-                    if (!registered && File.Exists(target)) File.Delete(target);
+                    if (moved && !registered && File.Exists(target)) File.Delete(target);
                 }
                 return;
             }

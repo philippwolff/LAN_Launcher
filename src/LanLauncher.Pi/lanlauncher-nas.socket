@@ -1,0 +1,14 @@
+[Unit]
+Description=LAN Launcher NAS management socket
+
+[Socket]
+ListenStream=/run/lanlauncher-nas.sock
+SocketUser=root
+SocketGroup=lanlauncher-nas
+SocketMode=0660
+Accept=yes
+MaxConnections=8
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

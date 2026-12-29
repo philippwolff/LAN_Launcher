@@ -5,13 +5,18 @@
 :root{color-scheme:dark;font-family:system-ui,Segoe UI,sans-serif;background:#101722;color:#e7edf5}
 *{box-sizing:border-box}body{margin:0}header{padding:22px max(24px,5vw);background:#182333;border-bottom:1px solid #314055;display:flex;align-items:center;justify-content:space-between;gap:20px;flex-wrap:wrap}
 h1{font-size:1.5rem;margin:0}h2{font-size:1.1rem;margin:0 0 16px}main{max-width:1250px;margin:auto;padding:26px 24px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}.card{background:#192434;border:1px solid #344257;border-radius:12px;padding:20px;min-width:0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px}.card{background:#192434;border:1px solid #344257;border-radius:12px;padding:20px;min-width:0}
 input,textarea,button{font:inherit;border-radius:7px;padding:10px 12px}input,textarea{background:#0c1522;color:#fff;border:1px solid #53647b;min-width:190px}button{background:#3477cb;border:0;color:#fff;cursor:pointer}button:hover{background:#4d8fdd}
 .small{color:#a8b8cb;font-size:.88rem}.value{font-size:1.6rem;font-weight:700}.row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:10px 6px;border-bottom:1px solid #344257;overflow-wrap:anywhere}
 .manage-actions{display:flex;gap:8px;flex-wrap:wrap}.manage-actions button{padding:6px 9px;font-size:.85rem}.danger{background:#9e3440}.danger:hover{background:#bc4755}
 #editor{margin-top:18px}#editor[hidden]{display:none}.edit-fields{display:grid;gap:12px}.edit-fields label{display:grid;gap:5px}.edit-fields input,.edit-fields textarea{width:100%;min-width:0}.edit-fields textarea{min-height:90px;resize:vertical}
 #message{min-height:24px;color:#ffcc7b}.green{color:#80dca9}code{overflow-wrap:anywhere}
+#nasPanel{grid-column:1/-1}#nasPanel h2{margin:0}#nasPanel fieldset{margin:0;border:0;padding:0;min-width:0}
+#nasPanel .edit-fields{grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr))}
+#nasPanel label{min-width:0}#nasPanel code{font-size:.95rem}#nasStatus,#nasFeedback{color:#ffcc7b}
+#nasStatus.green,#nasFeedback.green{color:#80dca9}#nasFeedback:empty{display:none}
+#nasReset{background:#394c64}fieldset:disabled button,button:disabled{opacity:.55;cursor:default}
 </style></head><body>
 <header><div><h1>LAN Launcher – Serververwaltung</h1><div class="small">Raspberry Pi · NAS4Free · SMB-Direktübertragung</div></div>
 <div class="row"><label for="key">Admin-Schlüssel</label><input id="key" type="password" autocomplete="off" placeholder="Admin-Schlüssel" aria-label="Admin-Schlüssel"><button id="refresh">Aktualisieren</button></div></header>
@@ -20,6 +25,23 @@ table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:10px 6px
 <section class="card"><h2>Serverstatus</h2><div id="status" class="value">–</div><p id="server" class="small">Port 8080</p></section>
 <section class="card"><h2>NAS-Speicher</h2><div id="storage" class="value">–</div><p id="storageDetail" class="small">–</p></section>
 <section class="card"><h2>Verbundene Clients</h2><div id="clients" class="value">–</div><p class="small">Aktive Spieler der letzten 45 Sekunden</p></section>
+<section class="card" id="nasPanel" hidden>
+<div class="row"><h2>NAS-Konfiguration</h2><span id="nasStatus" role="status"></span></div>
+<p class="small">Aktuelles Ziel · <code id="nasCurrent">–</code></p>
+<form id="nasForm"><fieldset id="nasFields" disabled>
+<div class="edit-fields">
+<label>NAS-IP-Adresse<input id="nasIp" required maxlength="15" inputmode="decimal" autocomplete="off"></label>
+<label>SMB-Freigabename<input id="nasShare" required maxlength="255" autocomplete="off"></label>
+<label>Unterordner (optional)<input id="nasFolder" maxlength="1024" placeholder="z. B. LAN Party/Archiv" autocomplete="off"></label>
+</div>
+<p class="small">UNC-Vorschau · <code id="nasPreview">–</code></p>
+<div class="row"><button type="submit">Verbindung testen</button>
+<button type="button" id="nasApply">Speichern und übernehmen</button>
+<button type="button" id="nasReset">Zurücksetzen</button></div>
+</fieldset></form>
+<p class="small">Der Zielordner muss Games, Mods und catalog.json enthalten. Beim Wechsel werden keine Daten kopiert.</p>
+<div id="nasFeedback" role="status"></div>
+</section>
 <section class="card"><h2>Spielebibliothek</h2><div id="count" class="value">–</div><p class="small">Registrierte Spiele und Mods</p></section>
 <section class="card"><h2>Aktive Verbindungen</h2><table><thead><tr><th>Name</th><th>Status</th></tr></thead><tbody id="players"></tbody></table></section>
 <section class="card"><h2>Spiele auf dem Server</h2><table><thead><tr><th>Spiel</th><th>Version</th><th>Aktionen</th></tr></thead><tbody id="games"></tbody></table></section>

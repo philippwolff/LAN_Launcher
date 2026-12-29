@@ -51,6 +51,10 @@ internal static class NasShareConnection
         catch (UnauthorizedAccessException) { return false; }
     }
 
+    // WNet authenticates the SMB share, while file access uses the complete target UNC.
+    internal static string ShareRoot(string target) =>
+        @"\\" + string.Join("\\", target.Substring(2).Split('\\').Take(2));
+
     internal static void EnsureConnected(string share, bool admin, string? password = null, bool accessAlreadyChecked = false,
         NasPreparation? preparation = null)
     {
@@ -62,11 +66,11 @@ internal static class NasShareConnection
             throw new IOException("Die NAS ist erreichbar, aber die bestehende SMB-Sitzung hat keinen " +
                 "Schreibzugriff. Windows kann nicht gleichzeitig launcher_reader und launcher_admin " +
                 "für denselben NAS-Server verwenden. Schließe NAS-Dateien und trenne gezielt " +
-                "die bestehende Freigabe mit 'net use " + share + " /delete'. " +
+                "die bestehende Freigabe mit 'net use \"" + ShareRoot(share) + "\" /delete'. " +
                 "Verbinde danach mit launcher_admin. Bestehende Sitzungen werden nicht automatisch getrennt.");
         }
 
-        var resource = new NetResource { Type = ResourceTypeDisk, RemoteName = share };
+        var resource = new NetResource { Type = ResourceTypeDisk, RemoteName = ShareRoot(share) };
         // Explicitly request the role-specific NAS identity. Windows uses cached credentials
         // when available; no password is stored by the launcher.
         var result = Step(preparation, "SMB-Verbindungsaufbau: WNetAddConnection2 als " + account,

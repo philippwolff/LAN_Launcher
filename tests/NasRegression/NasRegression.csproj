@@ -14,6 +14,7 @@
     <Compile Include="../../src/LanLauncher.Client/NasNetworkOperations.cs" Link="NasNetworkOperations.cs" />
     <Compile Include="../../src/LanLauncher.Client/NasShareConnection.cs" Link="NasShareConnection.cs" />
     <Compile Include="../../src/LanLauncher.Client/GamePackageTransfer.cs" Link="GamePackageTransfer.cs" />
+    <Compile Include="../../src/LanLauncher.Client/NasTransferLease.cs" Link="NasTransferLease.cs" />
     <Compile Include="../../src/LanLauncher.Client/ServerTransferResolver.cs" Link="ServerTransferResolver.cs" />
     <Compile Include="../../src/LanLauncher.Client/SmbAccessHelp.cs" Link="SmbAccessHelp.cs" />
   </ItemGroup>

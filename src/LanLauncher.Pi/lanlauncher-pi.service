@@ -1,21 +1,21 @@
 [Unit]
 Description=LAN Launcher Raspberry Pi NAS Management Server
-Wants=network-online.target
-After=network-online.target
-RequiresMountsFor=/mnt/lanlauncher-nas
+Wants=network-online.target lanlauncher-nas.socket
+After=network-online.target lanlauncher-nas.socket remote-fs.target
 
 [Service]
 Type=simple
-User=admin
+User=lan-manager
+SupplementaryGroups=lanlauncher-nas
 WorkingDirectory=/opt/lanlauncher-pi
-ExecStart=/usr/bin/python3 /opt/lanlauncher-pi/server.py --admin-key-file /etc/lanlauncher/admin-key
+ExecStart=/usr/bin/python3 -EsB /opt/lanlauncher-pi/server.py --manage-nas --admin-key-file /etc/lanlauncher/admin-key
 Restart=on-failure
 RestartSec=5
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=false
-ReadWritePaths=/mnt/lanlauncher-nas
+# A writable bind mount of the current NAS would pin it across a switch.
+ProtectSystem=full
+ProtectHome=true
 CapabilityBoundingSet=
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 

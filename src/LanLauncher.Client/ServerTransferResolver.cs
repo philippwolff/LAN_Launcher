@@ -58,7 +58,8 @@ internal static class ServerTransferResolver
 internal sealed record TransferCapabilities(
     [property: JsonPropertyName("protocolVersion")] int ProtocolVersion,
     [property: JsonPropertyName("downloadMode")] string DownloadMode,
-    [property: JsonPropertyName("smbShare")] string? SmbShare)
+    [property: JsonPropertyName("smbShare")] string? SmbShare,
+    [property: JsonPropertyName("transferLeases")] bool TransferLeases = false)
 {
     internal static TransferCapabilities LegacyHttp { get; } = new(0, "http", null);
 }

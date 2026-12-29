@@ -11,7 +11,8 @@ internal static class GamePackageTransfer
 {
     private sealed record PackageLocation([property: JsonPropertyName("relativePath")] string RelativePath);
 
-    internal sealed record PreparedPackage(string Server, string GameId, string Name, string? Source, string? Share);
+    internal sealed record PreparedPackage(string Server, string GameId, string Name, string? Source, string? Share,
+        bool TransferLeases = false);
 
     internal static async Task<PreparedPackage> PrepareAsync(HttpClient client, string server, string gameId,
         CancellationToken token, Action<string>? status = null, bool resolveHttpName = false)
@@ -28,7 +29,8 @@ internal static class GamePackageTransfer
                 ?? throw new InvalidDataException("Der NAS-Server hat keinen Paketpfad geliefert.");
             // Pure path validation: no File.Exists or other synchronous SMB calls on the UI thread.
             var source = ServerTransferResolver.ResolveSmbPackagePath(capabilities, location.RelativePath);
-            return new(server, gameId, Path.GetFileName(source), source, capabilities.SmbShare);
+            return new(server, gameId, source[(source.LastIndexOf('\\') + 1)..], source,
+                capabilities.SmbShare, capabilities.TransferLeases);
         }
         var name = gameId + ".zip";
         if (resolveHttpName)
@@ -69,6 +71,8 @@ internal static class GamePackageTransfer
         token.ThrowIfCancellationRequested();
         if (package.Source is { } source)
         {
+            await using var lease = package.TransferLeases
+                ? await NasTransferLease.StartAsync(client, package.Server, clientId, package.Share!, token) : null;
             ReportStatus(status, "NAS: vorhandenen Lesezugriff prüfen …");
             if (ensureNasConnected is not null) await ensureNasConnected(package.Share!);
             token.ThrowIfCancellationRequested();
@@ -83,7 +87,7 @@ internal static class GamePackageTransfer
                 ReportStatus(status, "NAS: Paket wird gelesen …");
                 await CopyAsync(input, destination, opened.Length, progress, token, source, status).ConfigureAwait(false);
             }, token);
-            return Path.GetFileName(source);
+            return package.Name;
         }
 
         ReportStatus(status, "HTTP: Paket herunterladen …");

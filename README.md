@@ -2,6 +2,9 @@
 
 Windows-LAN-Launcher: WPF-Client, ASP.NET-Core-Server und gemeinsame Verträge (.NET 10).
 
+Für Ubuntu und Raspberry Pi gibt es einen [Python-Server mit NAS-Konfiguration](src/LanLauncher.Pi/README.md).
+Er verwaltet die Bibliothek über die Weboberfläche und unterstützt [direkte SMB-Übertragungen](docs/raspberry-pi-nas.md).
+
 ## Starten
 
 .NET 10 SDK installieren. Im Repository zwei Terminals öffnen:

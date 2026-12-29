@@ -123,18 +123,106 @@ byId("editForm").addEventListener("submit", async event => {
     byId("message").textContent = "Spieldaten gespeichert.";
   } catch (error) { byId("message").textContent = error.message; }
 });
-async function refresh() {
+let savedNas = null;
+let nasBusy = false;
+let nasRequest = 0;
+const nasData = () => ({
+  ip: byId("nasIp").value, share: byId("nasShare").value,
+  folder: byId("nasFolder").value.replaceAll("\\", "/")
+});
+function nasFeedback(message, ok = false) {
+  byId("nasFeedback").textContent = message;
+  byId("nasFeedback").classList.toggle("green", ok);
+}
+function previewNas() {
+  const {ip, share, folder} = nasData();
+  byId("nasPreview").textContent = ip && share ?
+    "\\\\" + ip + "\\" + share + (folder ? "\\" + folder.replaceAll("/", "\\") : "") : "–";
+  nasFeedback("");
+}
+function resetNas() {
+  byId("nasIp").value = savedNas.ip;
+  byId("nasShare").value = savedNas.share;
+  byId("nasFolder").value = savedNas.folder;
+  previewNas();
+}
+async function loadNas(reset = false) {
+  if (nasBusy || !byId("key").value) return;
+  const request = ++nasRequest;
+  try {
+    const data = await adminRequest("/api/admin/nas", "GET");
+    if (request !== nasRequest) return;
+    byId("nasPanel").hidden = false;
+    byId("nasStatus").textContent = data.status + (data.transfers ?
+      " · Aktive Übertragungen: " + data.transfers : "");
+    byId("nasStatus").classList.toggle("green", data.connected);
+    byId("nasCurrent").textContent = data.unc;
+    const clean = !savedNas || savedNas.unc === byId("nasPreview").textContent;
+    savedNas = data;
+    if (reset || (clean && data.unc !== byId("nasPreview").textContent)) resetNas();
+    byId("nasFields").disabled = false;
+    byId("nasApply").disabled = data.transfers > 0;
+  } catch (error) {
+    if (request !== nasRequest) return;
+    byId("nasPanel").hidden = false;
+    byId("nasStatus").classList.remove("green");
+    byId("nasStatus").textContent = error.message;
+    byId("nasFields").disabled = !savedNas;
+  }
+}
+async function changeNas(action) {
+  if (nasBusy || !savedNas || !byId("nasForm").reportValidity()) return;
+  const request = ++nasRequest;
+  const apply = action === "apply";
+  nasBusy = true;
+  byId("nasFields").disabled = true;
+  nasFeedback(apply ? "Ziel wird geprüft und eingebunden …" : "Verbindung und Rechte werden geprüft …");
+  let success = false;
+  let message;
+  try {
+    const result = await adminRequest("/api/admin/nas/" + action, "POST", nasData());
+    success = true;
+    message = result.message;
+  } catch (error) {
+    message = error.message;
+  } finally {
+    nasBusy = false;
+  }
+  if (request !== nasRequest) return;
+  byId("nasFields").disabled = false;
+  if (apply) {
+    closeEditor();
+    hideUsage();
+    renderGames([]);
+    await loadNas(success);
+    if (savedNas) refresh(false);
+  }
+  if (savedNas) nasFeedback(message, success);
+}
+byId("nasForm").addEventListener("input", previewNas);
+byId("nasForm").addEventListener("submit", event => { event.preventDefault(); changeNas("test"); });
+byId("nasApply").addEventListener("click", () => changeNas("apply"));
+byId("nasReset").addEventListener("click", resetNas);
+byId("key").addEventListener("input", () => {
+  nasRequest++;
+  savedNas = null;
+  byId("nasPanel").hidden = true;
+  byId("nasFields").disabled = true;
+  byId("nasForm").reset();
+  byId("nasCurrent").textContent = "–";
+  previewNas();
+});
+setInterval(() => { if (savedNas && !document.hidden) loadNas(); }, 30000);
+
+async function refresh(withNas = true) {
   hideUsage();
   const key = byId("key").value;
   if (!key) { byId("message").textContent = "Bitte Admin-Schlüssel eingeben."; return; }
+  if (withNas) loadNas();
   byId("message").textContent = "Daten werden geladen …";
   try {
-    const response = await fetch("/api/admin/dashboard", {
-      headers: { "X-Admin-Key": key }, cache: "no-store"
-    });
-    if (!response.ok) throw new Error(response.status === 401 ?
-      "Admin-Schlüssel ungültig." : "Serverfehler HTTP " + response.status);
-    const data = await response.json();
+    const data = await adminRequest("/api/admin/dashboard", "GET");
+    if (key !== byId("key").value) return;
     byId("status").textContent = data.status;
     byId("status").className = "value green";
     byId("server").textContent = data.serverType + " · Port " + data.port;
