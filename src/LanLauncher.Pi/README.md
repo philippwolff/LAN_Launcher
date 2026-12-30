@@ -200,6 +200,20 @@ unterstützen weiter direkte Downloads. Deren Transfers und Kopien im Explorer
 sind für den Server unsichtbar. Diese vor einem Wechsel beenden. Details zum
 [Protokoll und zu den Tests](../../docs/raspberry-pi-nas.md).
 
+## Genutzte Produktschlüssel wieder freigeben
+
+In der Serververwaltung unter **Spiele auf dem Server → Genutzte Keys**
+wird für jeden Eintrag **Freigeben** angeboten. Nach der Sicherheitsabfrage
+entfernt der Server nur diese Nutzungsmarkierung aus `key-usage.json`.
+Die ZIP-Datei, der Produktschlüssel und die übrigen Markierungen bleiben
+unverändert. Auch Referenzen, deren passende Zeile im ZIP fehlt, können
+freigegeben werden. Die Clients übernehmen den neuen Status bei ihrer
+nächsten erfolgreichen Abfrage (normalerweise alle fünf Sekunden).
+Das setzt keine externe Lizenzaktivierung zurück.
+
+Die Freigabe erfordert einen gültigen Admin-Schlüssel und bei aktiviertem
+HTTPS eine echte TLS-Verbindung. Die bestehende Client-API bleibt unverändert.
+
 ## Fehlerdiagnose
 
 Bei einer fehlgeschlagenen Einbindung stellt der Hilfsdienst den bisherigen

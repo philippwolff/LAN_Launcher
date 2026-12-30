@@ -63,28 +63,81 @@ function renderGames(games) {
   }
 }
 let usageRequest = 0;
+let usageBusy = false;
+function setUsageBusy(busy) {
+  usageBusy = busy;
+  byId("reloadUsage").disabled = busy;
+  for (const button of byId("usedKeys").querySelectorAll("button")) {
+    button.disabled = busy || button.dataset.releaseAvailable !== "true";
+  }
+}
 function hideUsage() {
   usageRequest++;
   byId("usagePanel").hidden = true;
   byId("usedKeys").replaceChildren();
   byId("usageStatus").textContent = "";
+  setUsageBusy(false);
 }
-async function showUsage(game) {
+function renderUsage(game, rows, request) {
+  const target = byId("usedKeys");
+  target.replaceChildren();
+  if (!rows.length) {
+    const cell = target.insertRow().insertCell();
+    cell.colSpan = 4;
+    cell.textContent = "Keine genutzten Produktschlüssel";
+    return;
+  }
+  for (const item of rows) {
+    const row = target.insertRow();
+    row.insertCell().textContent = String(item.line ?? "–");
+    row.insertCell().textContent = item.suffix ? "•••• " + item.suffix : "–";
+    row.insertCell().textContent = String(item.reference ?? "–");
+    const release = document.createElement("button");
+    release.type = "button";
+    release.textContent = "Freigeben";
+    const available = typeof item.releaseId === "string" && /^[0-9A-F]{64}$/.test(item.releaseId);
+    release.dataset.releaseAvailable = String(available);
+    release.disabled = !available;
+    if (!available) release.title = "Serverversion unterstützt das Freigeben noch nicht.";
+    release.addEventListener("click", async () => {
+      if (!available || usageBusy || request !== usageRequest) return;
+      const label = item.suffix ? "•••• " + item.suffix : "Referenz " + item.reference;
+      if (!confirm('Schlüssel ' + label + ' für "' + game.name +
+        '" wieder freigeben? Nur die Nutzungsmarkierung im Launcher wird entfernt.')) return;
+      setUsageBusy(true);
+      byId("usageStatus").textContent = game.name + " · Schlüssel wird freigegeben …";
+      try {
+        const result = await adminRequest("/api/admin/games/" + encodeURIComponent(game.id) +
+          "/used-keys/release", "POST", {releaseId: item.releaseId});
+        if (result.released !== true) throw new Error("Freigabe wurde vom Server nicht bestätigt.");
+        if (request === usageRequest) await showUsage(game, "Schlüssel freigegeben.");
+      } catch (error) {
+        if (request === usageRequest) {
+          byId("usageStatus").textContent = "Freigabe nicht bestätigt: " + error.message;
+          setUsageBusy(false);
+        }
+      }
+    });
+    row.insertCell().append(release);
+  }
+}
+async function showUsage(game, notice = "") {
   const request = ++usageRequest;
   const panel = byId("usagePanel");
   panel.hidden = false;
   byId("usedKeys").replaceChildren();
+  setUsageBusy(false);
   byId("usageStatus").textContent = game.name + " · Markierungen werden geladen …";
   byId("reloadUsage").onclick = () => showUsage(game);
   panel.scrollIntoView({block: "nearest"});
   try {
     const rows = await adminRequest("/api/admin/games/" + encodeURIComponent(game.id) + "/used-keys", "GET");
     if (request !== usageRequest) return;
-    byId("usageStatus").textContent = game.name + " · " + rows.length + " als genutzt markiert";
-    table("usedKeys", rows.map(r => ({...r, suffix: r.suffix ? "•••• " + r.suffix : "–"})),
-          ["line", "suffix", "reference"]);
+    byId("usageStatus").textContent = game.name + " · " + rows.length + " als genutzt markiert" +
+      (notice ? " · " + notice : "");
+    renderUsage(game, rows, request);
   } catch (error) {
-    if (request === usageRequest) byId("usageStatus").textContent = error.message;
+    if (request === usageRequest) byId("usageStatus").textContent = (notice ? notice + " " : "") + error.message;
   }
 }
 byId("hideUsage").onclick = hideUsage;

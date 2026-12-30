@@ -40,6 +40,8 @@ abschließende Punkte sowie Windows-Gerätenamen sind ausgeschlossen.
 | `POST /api/admin/nas/test` | Isolierte Verbindungs- und Rechteprüfung, ohne den aktiven Mount zu ändern |
 | `POST /api/admin/nas/apply` | Erneute Prüfung, Sicherung, Wechsel und Kontrolle mit automatischem Rückfall |
 | `GET /api/capabilities` | Downloadmodus, Protokollversion, UNC-Ziel und Unterstützung für Transfermeldungen |
+| `GET /api/admin/games/{id}/used-keys` | Maskierte Nutzungsmarkierungen und eindeutige Freigabe-Referenzen |
+| `POST /api/admin/games/{id}/used-keys/release` | Einzelne Markierung per `releaseId` freigeben; andere Markierungen bleiben erhalten |
 | `GET /api/games/{id}/package-location` | Validierter relativer Paketpfad innerhalb von `Games` oder `Mods` |
 | `POST /api/transfers` | Beginn, Erneuerung oder Ende einer Übertragung eines angemeldeten Clients |
 
@@ -140,6 +142,8 @@ Im Wurzelverzeichnis des Repositorys ausführen
 ```bash
 python3 -B tests/NasRegression/test_pi_nas.py
 python3 -B tests/NasRegression/test_pi_client_credentials.py
+python3 -B tests/NasRegression/test_pi_key_usage.py
+python3 -B tests/NasRegression/test_pi_key_usage_ui.py   # optional: Node.js / Chromium + Playwright
 python3 -B tests/ModRegression/pi_mod.py
 node --check src/LanLauncher.Pi/admin.js
 bash -n src/LanLauncher.Pi/update-pi.sh

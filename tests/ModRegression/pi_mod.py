@@ -20,6 +20,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     with zipfile.ZipFile(package, "w") as archive:
         archive.writestr("cod4 keys.txt", "UNUSED 1234\n\nDemo-Key 4321\n")
     write_json(http.catalog_path, [{"id": "sins", "relativePath": "Games/test.zip"}, {"id": "mod"}])
+    http.smb_share = r"\\nas\Daten"
     http.admin_key = True
     http.admin_digest = hashlib.sha256(b"test").digest()
     threading.Thread(target=http.serve_forever, daemon=True).start()
@@ -61,10 +62,12 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         def overview():
             with urlopen(Request(endpoint, headers={"X-Admin-Key": "test"}), timeout=5) as response:
                 return json.load(response)
-        assert overview() == [{"line": 3, "suffix": "4321", "reference": fingerprint[:12]},
-                              {"reference": "A"*12}]
+        rows = overview()
+        assert [{k: v for k, v in row.items() if k != "releaseId"} for row in rows] == [
+            {"line": 3, "suffix": "4321", "reference": fingerprint[:12]}, {"reference": "A"*12}]
+        assert len({row["releaseId"] for row in rows}) == 2
         package.unlink()
-        assert all(set(row) == {"reference"} for row in overview())
+        assert all(set(row) == {"reference", "releaseId"} for row in overview())
         print("PASS: Python admin-only masked key view and missing ZIP")
     finally:
         http.shutdown()

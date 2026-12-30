@@ -251,6 +251,22 @@ class TlsWireTests(unittest.TestCase):
                 self.assertEqual(api(False, "/api/join", login)["nasLogin"]["mode"], "httpsRequired")
                 self.assertEqual(api(True, "/api/join", login)["nasLogin"]["password"], PASSWORD)
                 self.assertEqual(api(True, "/api/capabilities")["downloadMode"], "smb")
+
+                # Product-key release is also available on the real TLS listener.
+                (root / "catalog.json").write_text(json.dumps([{"id": "test-key-game", "name": "Demo"}]))
+                mark = hashlib.sha256(b"synthetic-tls-marker").hexdigest().upper()
+                usage = "/api/games/test-key-game/key-usage"
+                admin_usage = "/api/admin/games/test-key-game/used-keys"
+                client = {"clientId": login["clientId"]}
+                api(True, usage, {**client, "fingerprint": mark})
+                rows = api(True, admin_usage, admin=True)
+                self.assertEqual(len(rows), 1)
+                release = {"releaseId": rows[0]["releaseId"]}
+                api(False, admin_usage + "/release", release, admin=True, expected=426)
+                api(True, admin_usage + "/release", release, expected=401)
+                self.assertEqual(api(True, admin_usage + "/release", release, admin=True), {"released": True})
+                self.assertEqual(api(True, usage, client)["used"], [])
+                self.assertEqual(api(True, admin_usage, admin=True), [])
             finally:
                 for listener, worker in workers:
                     listener.shutdown()

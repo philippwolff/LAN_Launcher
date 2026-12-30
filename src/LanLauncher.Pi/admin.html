@@ -17,6 +17,7 @@ table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:10px 6px
 #nasPanel label{min-width:0}#nasPanel code{font-size:.95rem}#nasStatus,#nasFeedback{color:#ffcc7b}
 #nasStatus.green,#nasFeedback.green{color:#80dca9}#nasFeedback:empty{display:none}
 #nasReset{background:#394c64}fieldset:disabled button,button:disabled{opacity:.55;cursor:default}
+#usedKeys button{padding:6px 12px;font-size:.9rem;white-space:nowrap}
 </style></head><body>
 <header><div><h1>LAN Launcher – Serververwaltung</h1><div class="small">Linux-Server · NAS · SMB-Direktübertragung</div></div>
 <div class="row"><label for="key">Admin-Schlüssel</label><input id="key" disabled type="password" autocomplete="off" placeholder="Admin-Schlüssel" aria-label="Admin-Schlüssel"><button id="refresh" disabled>Aktualisieren</button></div></header>
@@ -58,8 +59,8 @@ table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:10px 6px
 <section class="card" id="usagePanel" hidden style="grid-column:1/-1">
 <div class="row"><h2 style="margin:0">Genutzte Produktschlüssel</h2><button id="reloadUsage">Neu laden</button><button id="hideUsage">Schließen</button></div>
 <p id="usageStatus" role="status"></p>
-<table><thead><tr><th>Zeile im ZIP</th><th>Key-Endung</th><th>Referenz</th></tr></thead><tbody id="usedKeys"></tbody></table>
-<p class="small">Jeder Eintrag wurde im Launcher als genutzt markiert. Fehlt die passende Zeile im aktuellen Paket, bleibt die Referenz sichtbar.</p>
+<table><thead><tr><th>Zeile im ZIP</th><th>Key-Endung</th><th>Referenz</th><th>Aktion</th></tr></thead><tbody id="usedKeys"></tbody></table>
+<p class="small">Mit Freigeben wird nur die Nutzungsmarkierung im Launcher entfernt. Der Schlüssel erscheint danach wieder als verfügbar. Fehlt die passende Zeile im aktuellen Paket, kann die Referenz trotzdem freigegeben werden.</p>
 </section>
 <section class="card" id="editor" hidden><h2>Spiel bearbeiten</h2><form id="editForm" class="edit-fields">
 <label>Spielname<input id="editName" required maxlength="150"></label>

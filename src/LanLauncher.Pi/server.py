@@ -68,7 +68,15 @@ def safe_package(root, relative):
     return path
 
 
-def used_keys(root, game, used):
+def key_release_id(secret, target, game_id, fingerprint):
+    # A stable, opaque identifier scoped to this library and game. Do not send
+    # raw product keys or their full fingerprints to the admin table.
+    data = json.dumps(["key-usage-release", target, game_id, fingerprint],
+                      ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    return hmac.new(secret, data, hashlib.sha256).hexdigest().upper()
+
+
+def used_keys(root, game, used, release_id):
     """Match the client's file selection and normalization without extracting the package."""
     matches = {}
     if used:
@@ -94,7 +102,8 @@ def used_keys(root, game, used):
                                     "suffix": key[-4:] if len(key) >= 8 else None})
         except (OSError, ValueError, RuntimeError, zipfile.BadZipFile, EOFError):
             pass  # The usage list remains useful even if the package is unavailable.
-    rows = [dict(matches.get(digest, {}), reference=digest[:12]) for digest in sorted(used)]
+    rows = [dict(matches.get(digest, {}), reference=digest[:12], releaseId=release_id(digest))
+            for digest in sorted(used)]
     return sorted(rows, key=lambda row: row.get("line", 65537))
 
 
@@ -347,12 +356,15 @@ class Handler(BaseHTTPRequestHandler):
         usage_match = re.fullmatch(r"/api/admin/games/([^/]+)/used-keys", path)
         if usage_match:
             game_id = unquote(usage_match.group(1))
-            game = self.game(game_id)
-            if not game:
-                return self.send_json(404, {"error": "Spiel nicht gefunden"})
-            store = self.server.catalog_path.with_name("key-usage.json")
-            used = set(read_json(store, {}).get(game_id, []))
-            return self.send_json(200, used_keys(self.server.root, game, used))
+            with LOCK:
+                game = self.game(game_id)
+                if not game:
+                    return self.send_json(404, {"error": "Spiel nicht gefunden"})
+                store = self.server.catalog_path.with_name("key-usage.json")
+                used = set(read_json(store, {}).get(game_id, []))
+            target = self.client_nas_share()
+            return self.send_json(200, used_keys(self.server.root, game, used,
+                lambda digest: key_release_id(self.server.admin_digest, target, game_id, digest)))
         if path == "/admin":
             page = Path(__file__).with_name("admin.html")
             if not page.is_file():
@@ -438,6 +450,30 @@ class Handler(BaseHTTPRequestHandler):
 
     def post(self, path, data):
         try:
+            release = re.fullmatch(r"/api/admin/games/([^/]+)/used-keys/release", path)
+            if release:
+                game_id = unquote(release.group(1))
+                token = data.get("releaseId")
+                if not isinstance(token, str) or not re.fullmatch(r"[0-9A-F]{64}", token):
+                    return self.send_json(400, {"error": "Ungültige Freigabe-Referenz."})
+                target = self.client_nas_share()
+                with LOCK:
+                    if not self.game(game_id):
+                        return self.send_json(404, {"error": "Spiel nicht gefunden"})
+                    store = self.server.catalog_path.with_name("key-usage.json")
+                    games = read_json(store, {})
+                    used = games.get(game_id, [])
+                    matches = {digest for digest in used if hmac.compare_digest(
+                        key_release_id(self.server.admin_digest, target, game_id, digest), token)}
+                    if len(matches) != 1:
+                        return self.send_json(409, {"error":
+                            "Markierung nicht mehr eindeutig vorhanden. Bitte die Liste neu laden."})
+                    # Only remove the selected marker; preserve all other games
+                    # and keys. No package or key text is accessed or changed.
+                    selected = next(iter(matches))
+                    games[game_id] = [digest for digest in used if digest != selected]
+                    write_json(store, games)
+                return self.send_json(200, {"released": True})
             if path == "/api/join":
                 if (getattr(self.server, "https_port", None) and self.headers.get("X-Admin-Key")
                         and not self.secure_transport()):
