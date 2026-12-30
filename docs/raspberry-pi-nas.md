@@ -35,6 +35,7 @@ abschließende Punkte sowie Windows-Gerätenamen sind ausgeschlossen.
 
 | Methode und Pfad | Wirkung |
 | --- | --- |
+| `GET/PUT/DELETE /api/admin/nas/credentials` | Status, Client-NAS-Passwort speichern bzw. entfernen; Änderungen nur über echtes HTTPS |
 | `GET /api/admin/nas` | Gespeicherte Werte, `unc`, `connected`, `status` und Anzahl `transfers` |
 | `POST /api/admin/nas/test` | Isolierte Verbindungs- und Rechteprüfung, ohne den aktiven Mount zu ändern |
 | `POST /api/admin/nas/apply` | Erneute Prüfung, Sicherung, Wechsel und Kontrolle mit automatischem Rückfall |
@@ -72,11 +73,27 @@ Server unsichtbar machen.
 ## Ein gemeinsames NAS-Konto im Windows-Client
 
 Download und Upload verwenden unabhängig von der Launcher-Rolle ausschließlich
-`launcher_admin` als SMB-Konto. Das Passwort kann pro Freigabe einmal in der
-Windows-Anmeldeinformationsverwaltung gespeichert werden. Ein bereits gespeichertes
-`launcher_admin`-Passwort wird weiterverwendet, der alte `launcher_reader`-Eintrag
-wird ignoriert. Keine Passwörter werden im Quellcode oder vom Launcher-Server
-an Clients verteilt.
+`launcher_admin` als SMB-Konto. Die automatische Anmeldung ist auf dem Linux-Server
+optional konfigurierbar: Ein Administrator hinterlegt im HTTPS-Dashboard das
+Client-NAS-Passwort. Bei einer erfolgreichen `POST /api/join`-Anmeldung mit
+`X-LANLauncher-NAS-Auth: 1` erhält der aktuelle Client das Passwort ausschließlich
+über TLS und nur für das aktuelle UNC-Ziel. Es verbleibt für diese Launcher-
+Anmeldung im Arbeitsspeicher; es wird weder in Client-Einstellungen noch im
+Windows-Credential-Manager abgelegt. Das Passwort kann zentral geändert werden;
+nach einer erneuten Launcher-Anmeldung verwendet der Client die neue Hinterlegung.
+
+Der Linux-NAS-Mount behält seine eigenen unveränderten Zugangsdaten. Das
+Client-Passwort liegt in einer separaten lokalen Dienstdatei (Modus 0600,
+übergeordneter Ordner 0700), nicht auf dem NAS oder in GitHub. Eine
+Admin-Abfrage gibt nur den Hinterlegungsstatus zurück. Die HTTPS-Antwort mit
+dem Passwort wird für normale und Admin-Clients nur nach erfolgreichem Join
+erzeugt, nie über HTTP oder für andere NAS-Ziele.
+
+Ohne konfigurierte automatische Anmeldung bleibt der bisherige Passwortdialog
+bzw. der Windows-Credential-Manager nutzbar. Ein altes gespeichertes
+`launcher_admin`-Passwort wird dann weiterverwendet; der alte
+`launcher_reader`-Eintrag bleibt unbenutzt. Die [HTTPS-Einrichtung](../src/LanLauncher.Pi/README.md#automatische-nas-client-anmeldung-mit-https)
+beschreibt die Zertifikatsprüfung und den Wechsel.
 
 Wenn noch eine Windows-SMB-Sitzung mit einem anderen Konto (z. B. `launcher_reader`)
 offen ist, die betroffenen NAS-Dateien schließen, `net use` prüfen und die passende
@@ -88,7 +105,10 @@ Das gemeinsame Konto benötigt Lese- und Schreibrechte in `Games` und `Mods`.
 Die Admin-Berechtigung im Launcher bleibt für Upload und Registrierung zwingend.
 Die SMB-Rechte selbst gelten jedoch für alle Nutzer dieses Kontos, auch außerhalb
 des Launchers. Daher das Konto auf die Spielefreigabe begrenzen und nur in einem
-vertrauenswürdigen LAN verwenden. Der Linux-Mount bleibt separat konfiguriert.
+vertrauenswürdigen LAN verwenden. Ein Benutzer kann bei der in diesem Projekt
+verwendeten Anmeldung nur per Name auch selbst ein Join-API-Programm schreiben
+und das gemeinsame Passwort abrufen; TLS schützt gegen Mitlesen unterwegs,
+nicht gegen den angemeldeten Empfänger. Der Linux-Mount bleibt separat konfiguriert.
 
 ## Rechte und Fehlerfälle
 
@@ -119,6 +139,7 @@ Im Wurzelverzeichnis des Repositorys ausführen
 
 ```bash
 python3 -B tests/NasRegression/test_pi_nas.py
+python3 -B tests/NasRegression/test_pi_client_credentials.py
 python3 -B tests/ModRegression/pi_mod.py
 node --check src/LanLauncher.Pi/admin.js
 bash -n src/LanLauncher.Pi/update-pi.sh

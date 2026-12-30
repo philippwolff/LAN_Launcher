@@ -22,7 +22,7 @@ if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
 fi
 
 git pull --ff-only
-FILES=(server.py nas.py nas_helper.py service_migration.py admin.html admin.js)
+FILES=(server.py client_nas_credentials.py nas.py nas_helper.py service_migration.py admin.html admin.js)
 UNITS=("$SERVICE" lanlauncher-nas.socket lanlauncher-nas@.service)
 for file in "${FILES[@]}" "${UNITS[@]}"; do
   [[ -f "${SOURCE_DIR}/${file}" ]] || { echo "Datei fehlt: ${file}" >&2; exit 1; }

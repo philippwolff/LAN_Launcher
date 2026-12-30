@@ -8,6 +8,10 @@ Type=simple
 User=lan-manager
 SupplementaryGroups=lanlauncher-nas
 WorkingDirectory=/opt/lanlauncher-pi
+# Optional HTTPS listener; contains certificate paths, not passwords.
+EnvironmentFile=-/etc/lanlauncher/https.env
+StateDirectory=lanlauncher-pi
+StateDirectoryMode=0700
 ExecStart=/usr/bin/python3 -EsB /opt/lanlauncher-pi/server.py --manage-nas --admin-key-file /etc/lanlauncher/admin-key
 Restart=on-failure
 RestartSec=5

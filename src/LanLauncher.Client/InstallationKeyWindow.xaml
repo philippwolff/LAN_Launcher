@@ -3,6 +3,38 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Installation – Produktschlüssel" Width="510" MinWidth="400"
         SizeToContent="Height" ResizeMode="CanMinimize" ShowActivated="False" Topmost="True">
+    <Window.Resources>
+        <!-- The square itself keeps its white/black contrast even when ThemeManager
+             changes the surrounding Control.Background and Foreground. -->
+        <Style x:Key="KeyCheckBoxStyle" TargetType="CheckBox">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Grid Width="14" Height="14" VerticalAlignment="Center">
+                                <Border x:Name="KeyCheckBackground" Background="White"
+                                        BorderBrush="#808080" BorderThickness="1"/>
+                                <Path x:Name="KeyCheckMark" Data="M 2,7 L 5,10 L 11,3"
+                                      Stroke="Black" StrokeThickness="2" StrokeStartLineCap="Round"
+                                      StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      Visibility="Collapsed"/>
+                            </Grid>
+                            <ContentPresenter VerticalAlignment="Center" Margin="6,0,0,0"
+                                              RecognizesAccessKey="True"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="KeyCheckMark" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsKeyboardFocused" Value="True">
+                                <Setter TargetName="KeyCheckBackground" Property="BorderBrush" Value="#3979C7"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
     <StackPanel Margin="12">
         <TextBlock Text="Schlüsseldatei im Installationspaket" FontWeight="Bold"/>
         <TextBlock x:Name="FileLabel" TextTrimming="CharacterEllipsis" Margin="0,4,0,10"/>
@@ -21,7 +53,7 @@
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Orientation="Horizontal" Margin="4,2">
-                            <CheckBox Content="Genutzt" Width="90" VerticalAlignment="Center"
+                            <CheckBox Style="{StaticResource KeyCheckBoxStyle}" Content="Genutzt" Width="90" VerticalAlignment="Center"
                                       IsChecked="{Binding Used, Mode=OneWay}" IsEnabled="{Binding CanMark}"
                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBox}}"
                                       Click="Mark_Click"/>
@@ -36,7 +68,7 @@
         </StackPanel>
         <DockPanel Margin="0,12,0,0" LastChildFill="False">
             <Button x:Name="Reveal" Content="Datei anzeigen" Click="Toggle_Click" MinWidth="130" DockPanel.Dock="Left"/>
-            <CheckBox x:Name="ForegroundOption" Content="Im Vordergrund" VerticalAlignment="Center" DockPanel.Dock="Right"
+            <CheckBox x:Name="ForegroundOption" Style="{StaticResource KeyCheckBoxStyle}" Content="Im Vordergrund" VerticalAlignment="Center" DockPanel.Dock="Right"
                       IsChecked="{Binding Topmost, RelativeSource={RelativeSource AncestorType=Window}, Mode=TwoWay}"/>
         </DockPanel>
     </StackPanel>

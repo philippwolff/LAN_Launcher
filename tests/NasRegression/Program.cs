@@ -32,6 +32,8 @@ try
     try { ServerTransferResolver.ResolveSmbPackagePath(caps, "../secret"); throw new Exception("Traversal accepted"); }
     catch (ArgumentException) { Check(true, "Traversal rejected"); }
 
+    await ServerNasLoginRegression.RunAsync(Check);
+
     using var http = new HttpClient(new Handler(false));
     var target = Path.Combine(directory, "package.zip");
     var progress = 0L;

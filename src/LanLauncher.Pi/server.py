@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import secrets
+import ssl
 import threading
 import time
 import zipfile
@@ -20,6 +21,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
 import nas
+import client_nas_credentials
 
 GAME_ID = re.compile(r"^[A-Za-z0-9_-]{1,100}$")
 PLAYERS = {}
@@ -94,6 +96,31 @@ def used_keys(root, game, used):
             pass  # The usage list remains useful even if the package is unavailable.
     rows = [dict(matches.get(digest, {}), reference=digest[:12]) for digest in sorted(used)]
     return sorted(rows, key=lambda row: row.get("line", 65537))
+
+
+class TlsHTTPServer(ThreadingHTTPServer):
+    """Perform the TLS handshake on the per-client worker, not the accept loop."""
+    def __init__(self, address, handler, context):
+        self.tls_context = context
+        super().__init__(address, handler)
+
+    def get_request(self):
+        raw, address = super().get_request()
+        try:
+            return self.tls_context.wrap_socket(raw, server_side=True, do_handshake_on_connect=False), address
+        except OSError:
+            raw.close()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            request.settimeout(15)
+            request.do_handshake()
+            request.settimeout(30)
+        except OSError:
+            self.shutdown_request(request)
+            return
+        super().process_request_thread(request, client_address)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -178,6 +205,75 @@ class Handler(BaseHTTPRequestHandler):
     def game(self, game_id):
         return next((g for g in self.games() if g.get("id") == game_id), None)
 
+    def secure_transport(self):
+        # Do not accept client-supplied forwarding headers as proof of TLS.
+        return isinstance(self.connection, ssl.SSLSocket)
+
+    def client_nas_share(self):
+        manager = getattr(self.server, "nas", None)
+        return nas.current().unc if manager else self.server.smb_share
+
+    def client_nas_login(self):
+        # Older clients never receive a password in their join response.
+        if self.headers.get(client_nas_credentials.LOGIN_HEADER) != "1":
+            return None
+        store = getattr(self.server, "client_nas_credentials", None)
+        if store is None:
+            return {"mode": "manual"}
+        manager = getattr(self.server, "nas", None)
+        try:
+            with manager.access() if manager else nullcontext():
+                data = store.load()
+                if data is None:
+                    return {"mode": "manual"}
+                if not self.secure_transport():
+                    return {"mode": "httpsRequired", "httpsPort": getattr(self.server, "https_port", None)}
+                if not store.matches(data, self.client_nas_share()):
+                    return {"mode": "unavailable"}
+                return {"mode": "automatic", "username": client_nas_credentials.ACCOUNT,
+                        "share": data["share"], "password": data["password"]}
+        except (client_nas_credentials.CredentialError, nas.NasError, nas.Busy, OSError):
+            return {"mode": "unavailable"}
+
+    def client_nas_admin(self):
+        store = getattr(self.server, "client_nas_credentials", None)
+        if store is None:
+            return self.send_json(409, {"error": "Lokale NAS-Client-Passwortablage nicht eingerichtet."})
+        if self.command not in ("GET", "PUT", "DELETE"):
+            return self.send_json(405, {"error": "Unbekannte Aktion."})
+        if self.command != "GET" and not self.secure_transport():
+            return self.send_json(426, {"error": "NAS-Passwörter dürfen nur über HTTPS gespeichert werden."})
+        manager = getattr(self.server, "nas", None)
+        try:
+            with manager.access() if manager else nullcontext():
+                if self.command == "PUT":
+                    body = self.body()
+                    if not isinstance(body, dict) or set(body) != {"password"}:
+                        return self.send_json(400, {"error": "NAS-Passwort erwartet."})
+                    store.save(self.client_nas_share(), body["password"])
+                elif self.command == "DELETE":
+                    store.clear()
+                try:
+                    data = store.load()
+                    matches = data is not None and store.matches(data, self.client_nas_share())
+                    return self.send_json(200, {
+                        "username": client_nas_credentials.ACCOUNT,
+                        "configured": data is not None, "matchesCurrentNas": matches,
+                        "secure": self.secure_transport(),
+                        "httpsPort": getattr(self.server, "https_port", None)
+                    })
+                except (client_nas_credentials.CredentialError, nas.NasError):
+                    return self.send_json(200, {
+                        "username": client_nas_credentials.ACCOUNT,
+                        "configured": False, "matchesCurrentNas": False, "invalid": True,
+                        "secure": self.secure_transport(),
+                        "httpsPort": getattr(self.server, "https_port", None)
+                    })
+        except client_nas_credentials.CredentialError as exc:
+            return self.send_json(400, {"error": str(exc)})
+        except OSError:
+            return self.send_json(503, {"error": "Lokale NAS-Client-Passwortablage nicht erreichbar."})
+
     def nas_request(self, path, manager):
         if not manager:
             return self.send_json(409, {"error": "NAS-Verwaltung benötigt den installierten Linux-Dienst."})
@@ -197,8 +293,13 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         manager = getattr(self.server, "nas", None)
         try:
-            if path.startswith("/api/admin/") and not self.authorized():
-                return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
+            if path.startswith("/api/admin/"):
+                if getattr(self.server, "https_port", None) and not self.secure_transport():
+                    return self.send_json(426, {"error": "Der Server verlangt HTTPS für Admin-Funktionen."})
+                if not self.authorized():
+                    return self.send_json(401, {"error": "Admin-Schlüssel ungültig"})
+            if path == "/api/admin/nas/credentials":
+                return self.client_nas_admin()
             if path == "/api/admin/nas" or path.startswith("/api/admin/nas/"):
                 return self.nas_request(path, manager)
             data = self.body() if self.command in ("POST", "PUT") else None
@@ -280,7 +381,8 @@ class Handler(BaseHTTPRequestHandler):
                 "note": "SMB-Downloads laufen direkt zwischen Client und NAS; Raten werden noch nicht gemeldet."
             })
         if path == "/api/health":
-            return self.send_json(200, {"status": "ok", "service": "LAN Launcher Pi"})
+            return self.send_json(200, {"status": "ok", "service": "LAN Launcher Pi",
+                                        "httpsPort": getattr(self.server, "https_port", None)})
         if path == "/api/capabilities":
             return self.send_json(200, {
                 "protocolVersion": 1, "downloadMode": "smb", "transferLeases": config is not None,
@@ -331,7 +433,13 @@ class Handler(BaseHTTPRequestHandler):
     def post(self, path, data):
         try:
             if path == "/api/join":
-                name, client_id = str(data.get("name", "")).strip(), str(data.get("clientId", ""))
+                if (getattr(self.server, "https_port", None) and self.headers.get("X-Admin-Key")
+                        and not self.secure_transport()):
+                    return self.send_json(426, {"error": "Admin-Anmeldung benötigt HTTPS."})
+                name, client_id = data.get("name"), data.get("clientId")
+                if not isinstance(name, str) or not isinstance(client_id, str):
+                    return self.send_json(400, {"error": "Ungültiger Name oder ClientId"})
+                name = name.strip()
                 if not 2 <= len(name) <= 32 or not client_id or len(client_id) > 128:
                     return self.send_json(400, {"error": "Ungültiger Name oder ClientId"})
                 with LOCK:
@@ -342,7 +450,11 @@ class Handler(BaseHTTPRequestHandler):
                         "name": name, "role": ("Admin" if self.authorized() else "User"), "status": "Online",
                         "gameId": None, "seen": time.monotonic()
                     }
-                return self.send_json(200, {"name": name, "role": ("Admin" if self.authorized() else "User"), "clientId": client_id})
+                result = {"name": name, "role": ("Admin" if self.authorized() else "User"), "clientId": client_id}
+                login = self.client_nas_login()
+                if login is not None:
+                    result["nasLogin"] = login
+                return self.send_json(200, result)
             usage = re.fullmatch(r"/api/games/([^/]+)/key-usage", path)
             if usage:
                 game_id = unquote(usage.group(1))
@@ -478,6 +590,11 @@ def main():
     parser.add_argument("--smb-share")
     parser.add_argument("--manage-nas", action="store_true")
     parser.add_argument("--admin-key-file", type=Path, required=True)
+    parser.add_argument("--https-port", type=int, default=os.environ.get("LANLAUNCHER_HTTPS_PORT", "8443"))
+    parser.add_argument("--tls-cert", type=Path, default=os.environ.get("LANLAUNCHER_TLS_CERT"))
+    parser.add_argument("--tls-key", type=Path, default=os.environ.get("LANLAUNCHER_TLS_KEY"))
+    parser.add_argument("--client-nas-credentials-file", type=Path,
+                        default=Path("/var/lib/lanlauncher-pi/client-nas-credentials.json"))
     args = parser.parse_args()
     if args.manage_nas and os.geteuid() == 0:
         parser.error("Die NAS-Verwaltung muss unter einem unprivilegierten Benutzer laufen.")
@@ -492,22 +609,55 @@ def main():
     key = args.admin_key_file.read_text(encoding="utf-8").strip()
     if len(key) < 8:
         parser.error("Admin-Schlüssel muss mindestens 8 Zeichen haben.")
+    if bool(args.tls_cert) != bool(args.tls_key):
+        parser.error("--tls-cert und --tls-key müssen gemeinsam konfiguriert sein.")
+    context = None
+    if args.tls_cert:
+        if not 1 <= args.https_port <= 65535 or args.https_port == args.port:
+            parser.error("HTTPS benötigt einen eigenen gültigen Port.")
+        try:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.minimum_version = ssl.TLSVersion.TLSv1_2
+            context.load_cert_chain(args.tls_cert, args.tls_key)
+        except (OSError, ssl.SSLError):
+            parser.error("HTTPS-Zertifikat oder privater Schlüssel nicht lesbar/ungültig.")
     server = ThreadingHTTPServer((args.host, args.port), Handler)
-    server.daemon_threads = True
-    server.nas = nas.Manager() if args.manage_nas else None
-    server.root = args.root if args.manage_nas else args.root.resolve()
-    server.catalog_path = args.root / "catalog.json"
-    if not args.manage_nas:
-        server.smb_share = (args.smb_share or nas.DEFAULT.unc).rstrip("\\")
-    server.admin_key = True
-    server.admin_digest = hashlib.sha256(key.encode()).digest()
-    print(f"LAN Launcher Linux-Server läuft auf {args.host}:{args.port}; NAS: {args.root}", flush=True)
+    https_server = None
+    https_thread = None
     try:
+        # Both listeners share precisely the same catalog, transfer lock and admin state.
+        manager = nas.Manager() if args.manage_nas else None
+        store = client_nas_credentials.Store(args.client_nas_credentials_file)
+        if context:
+            https_server = TlsHTTPServer((args.host, args.https_port), Handler, context)
+        for listener in (server, https_server):
+            if listener is None:
+                continue
+            listener.daemon_threads = True
+            listener.nas = manager
+            listener.root = args.root if args.manage_nas else args.root.resolve()
+            listener.catalog_path = args.root / "catalog.json"
+            if not args.manage_nas:
+                listener.smb_share = (args.smb_share or nas.DEFAULT.unc).rstrip("\\")
+            listener.admin_key = True
+            listener.admin_digest = hashlib.sha256(key.encode()).digest()
+            listener.https_port = https_server.server_port if https_server else None
+            listener.client_nas_credentials = store
+        if https_server:
+            https_thread = threading.Thread(target=https_server.serve_forever, daemon=True)
+            https_thread.start()
+            print(f"LAN Launcher HTTPS läuft auf {args.host}:{https_server.server_port}", flush=True)
+        print(f"LAN Launcher Linux-Server läuft auf {args.host}:{args.port}; NAS: {args.root}", flush=True)
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+        if https_server:
+            if https_thread:
+                https_server.shutdown()
+                https_thread.join()
+            https_server.server_close()
 
 
 if __name__ == "__main__":

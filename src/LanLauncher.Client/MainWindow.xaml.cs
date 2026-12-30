@@ -23,6 +23,8 @@ public partial class MainWindow : Window
     private bool updatingGames;
     private bool serverConnected;
     private string? activeAdminKey;
+    private ServerNasLogin? serverNasLogin;
+    private bool connecting;
     private bool refreshInProgress;
     private int consecutiveRefreshFailures;
 
@@ -155,12 +157,34 @@ public partial class MainWindow : Window
     private async Task EnsureNasConnectedCoreAsync(string share, bool requireWrite,
         CancellationToken token, NasPreparation preparation)
     {
+        // The server password is scoped to the exact NAS target from the successful
+        // HTTPS join and is never persisted in settings or Windows credentials.
+        var automaticPassword = serverNasLogin?.PasswordForShare(share);
         // Reuse a Windows SMB session only when it uses the shared NAS account.
         // Do not submit a username with a null password: that produces error 1326 on many NAS devices.
         if (await preparation.RunAsync("Bestehenden Zugriff prüfen", () => NasShareConnection.TryReuseConnection(share, requireWrite, preparation), token, readOnly: !requireWrite))
             return;
 
         token.ThrowIfCancellationRequested();
+        if (automaticPassword is not null)
+        {
+            using var automaticSecret = LogPrivacy.Protect(automaticPassword);
+            try
+            {
+                await preparation.RunAsync("Automatische NAS-Anmeldung mit Server-Zugangsdaten", () =>
+                {
+                    NasShareConnection.EnsureConnected(share, requireWrite, automaticPassword,
+                        accessAlreadyChecked: true, preparation);
+                    return true;
+                }, token);
+                return;
+            }
+            catch (Exception ex) when (NasShareConnection.IsCredentialError(ex))
+            {
+                // In automatic mode, do not show the old manual/password-cache dialog.
+                throw new IOException("Automatische NAS-Anmeldung fehlgeschlagen. Bitte das hinterlegte NAS-Passwort und die Rechte auf dem Server prüfen und erneut verbinden.");
+            }
+        }
         var storedPassword = await preparation.RunAsync("Windows-Credential-Manager: CredRead für NAS-Konto", () => NasCredentialStore.Read(share), token);
         using var storedSecret = LogPrivacy.Protect(storedPassword);
         if (!string.IsNullOrEmpty(storedPassword))
@@ -211,6 +235,12 @@ public partial class MainWindow : Window
 
     private async void Connect_Click(object sender, RoutedEventArgs e)
     {
+        if (connecting) return;
+        if (activeTransfers.Count > 0) { StatusText.Text = "Bitte laufende Übertragungen zuerst beenden."; return; }
+        connecting = true;
+        timer.Stop();
+        serverConnected = false;
+        serverNasLogin = null;
         using var logOperation = ClientLog.BeginOperation("Anmeldung");
         using var logSecret = LogPrivacy.Protect(LoginAdminKeyBox.Password);
         activeAdminKey = null;
@@ -218,10 +248,17 @@ public partial class MainWindow : Window
         try
         {
             var address = ServerBox.Text.Trim();
-            if (!address.StartsWith("http://") && !address.StartsWith("https://")) address = "http://" + address;
-            server = address.TrimEnd('/');
+            if (!address.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !address.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) address = "http://" + address;
             var name = NameBox.Text.Trim();
             if (name.Length is < 2 or > 32) { StatusText.Text = "Benutzername: 2–32 Zeichen."; return; }
+            // Never follow redirects with an admin key or the NAS login response.
+            // TLS certificate validation uses the normal Windows trust store.
+            using var loginHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+                { Timeout = TimeSpan.FromSeconds(15) };
+            server = await ServerNasLogin.DiscoverHttpsAsync(loginHttp, address.TrimEnd('/'));
+            ServerBox.Text = server;
+            var secureLogin = new Uri(server).Scheme == Uri.UriSchemeHttps;
             string? verifiedAdminKey = null;
             if (ConnectAsAdminBox.IsChecked == true)
             {
@@ -233,7 +270,7 @@ public partial class MainWindow : Window
                 }
                 using var adminCheck = new HttpRequestMessage(HttpMethod.Get, server + "/api/admin/check");
                 adminCheck.Headers.Add("X-Admin-Key", suppliedKey);
-                using var adminResponse = await http.SendAsync(adminCheck);
+                using var adminResponse = await loginHttp.SendAsync(adminCheck);
                 if (!adminResponse.IsSuccessStatusCode)
                 {
                     ClientLog.Write(LogSeverity.WARN, "Anmeldung", "Server-Admin-Prüfung abgelehnt: HTTP " + (int)adminResponse.StatusCode);
@@ -247,9 +284,11 @@ public partial class MainWindow : Window
             {
                 Content = JsonContent.Create(new JoinRequest(name, clientId))
             };
+            // The version header opts in to the new join response; it contains no secret.
+            joinRequest.Headers.Add(ServerNasLogin.HeaderName, "1");
             if (verifiedAdminKey is not null)
                 joinRequest.Headers.Add("X-Admin-Key", verifiedAdminKey);
-            using var response = await http.SendAsync(joinRequest);
+            using var response = await loginHttp.SendAsync(joinRequest);
             if (!response.IsSuccessStatusCode)
             {
                 serverConnected = false;
@@ -261,6 +300,8 @@ public partial class MainWindow : Window
                     ") – " + serverMessage + " – lokale Spiele verfügbar");
                 return;
             }
+            serverNasLogin = await ServerNasLogin.ReadAsync(response, secureLogin &&
+                response.RequestMessage?.RequestUri?.Scheme == Uri.UriSchemeHttps);
             ClientLog.Write(LogSeverity.INFO, "Server", "Server-Anmeldung erfolgreich; Rolle=" + (verifiedAdminKey is null ? "Benutzer" : "Admin"));
             libraryParents.Clear();
             serverConnected = true;
@@ -293,7 +334,17 @@ public partial class MainWindow : Window
             timer.Start();
             await RefreshAsync();
         }
-        catch (Exception ex) { ClientLog.Write(LogSeverity.ERROR, "Server", "Server-Verbindung fehlgeschlagen.", ex); serverConnected = false; timer.Stop(); ShowOfflineLibrary("Server nicht erreichbar – Offline-Modus: " + ex.Message); }
+        catch (Exception ex)
+        {
+            ClientLog.Write(LogSeverity.ERROR, "Server", "Server-Verbindung fehlgeschlagen.", ex);
+            serverConnected = false;
+            serverNasLogin = null;
+            timer.Stop();
+            var hint = server?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true
+                ? " HTTPS-Zertifikat und Port prüfen; kein Rückfall auf HTTP." : "";
+            ShowOfflineLibrary("Server nicht erreichbar – Offline-Modus: " + ex.Message + hint);
+        }
+        finally { connecting = false; }
     }
     private async Task RefreshAsync(bool refreshLibrary = true)
     {

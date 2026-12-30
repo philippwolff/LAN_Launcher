@@ -19,7 +19,7 @@ table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:10px 6px
 #nasReset{background:#394c64}fieldset:disabled button,button:disabled{opacity:.55;cursor:default}
 </style></head><body>
 <header><div><h1>LAN Launcher – Serververwaltung</h1><div class="small">Linux-Server · NAS · SMB-Direktübertragung</div></div>
-<div class="row"><label for="key">Admin-Schlüssel</label><input id="key" type="password" autocomplete="off" placeholder="Admin-Schlüssel" aria-label="Admin-Schlüssel"><button id="refresh">Aktualisieren</button></div></header>
+<div class="row"><label for="key">Admin-Schlüssel</label><input id="key" disabled type="password" autocomplete="off" placeholder="Admin-Schlüssel" aria-label="Admin-Schlüssel"><button id="refresh" disabled>Aktualisieren</button></div></header>
 <main><p id="message" role="status">Admin-Schlüssel eingeben und Aktualisieren wählen.</p>
 <div class="grid">
 <section class="card"><h2>Serverstatus</h2><div id="status" class="value">–</div><p id="server" class="small">Port 8080</p></section>
@@ -41,6 +41,16 @@ table{width:100%;border-collapse:collapse;text-align:left}td,th{padding:10px 6px
 </fieldset></form>
 <p class="small">Der Zielordner muss Games, Mods und catalog.json enthalten. Beim Wechsel werden keine Daten kopiert.</p>
 <div id="nasFeedback" role="status"></div>
+<hr style="border:0;border-top:1px solid #344257;margin:20px 0">
+<h2>Automatische NAS-Anmeldung der Clients</h2>
+<p class="small">Gemeinsames SMB-Konto: <code>launcher_admin</code>. Das Passwort wird nach der Launcher-Anmeldung ausschließlich über HTTPS übertragen. Alle angemeldeten Clients besitzen damit die Schreibrechte des NAS-Kontos.</p>
+<p id="clientNasStatus" role="status">Status wird geladen …</p>
+<form id="clientNasForm"><fieldset id="clientNasFields" disabled>
+<div class="edit-fields"><label>NAS-Passwort für Clients<input id="clientNasPassword" type="password" required maxlength="1024" autocomplete="new-password"></label></div>
+<div class="row" style="margin-top:12px"><button type="submit">NAS-Passwort speichern</button>
+<button type="button" class="danger" id="clientNasClear">Hinterlegung entfernen</button></div>
+</fieldset></form>
+<p class="small">Das Passwort für den Linux-NAS-Mount wird nicht geändert. Gespeicherte Client-Passwörter werden hier nie angezeigt.</p>
 </section>
 <section class="card"><h2>Spielebibliothek</h2><div id="count" class="value">–</div><p class="small">Registrierte Spiele und Mods</p></section>
 <section class="card"><h2>Aktive Verbindungen</h2><table><thead><tr><th>Name</th><th>Status</th></tr></thead><tbody id="players"></tbody></table></section>

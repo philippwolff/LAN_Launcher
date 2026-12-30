@@ -100,7 +100,8 @@ async function adminRequest(path, method, body) {
     method,
     headers: { "X-Admin-Key": key, ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    cache: "no-store"
+    cache: "no-store",
+    redirect: "error"
   });
   if (!response.ok) {
     const data = await response.json().catch(() => ({}));
@@ -123,6 +124,63 @@ byId("editForm").addEventListener("submit", async event => {
     byId("message").textContent = "Spieldaten gespeichert.";
   } catch (error) { byId("message").textContent = error.message; }
 });
+let clientNasRequest = 0;
+let clientNasBusy = false;
+function resetClientNas() {
+  clientNasRequest++;
+  clientNasBusy = false;
+  byId("clientNasForm").reset();
+  byId("clientNasFields").disabled = true;
+  byId("clientNasStatus").textContent = "Status wird geladen …";
+}
+function renderClientNas(data) {
+  const secure = location.protocol === "https:" && data.secure;
+  byId("clientNasFields").disabled = !secure;
+  byId("clientNasClear").disabled = !data.configured && !data.invalid;
+  byId("clientNasStatus").textContent = !secure
+    ? "HTTPS muss auf dem Server eingerichtet sein, bevor das Passwort gespeichert werden kann."
+    : data.invalid ? "Die lokale Hinterlegung ist ungültig. Bitte das Passwort neu speichern."
+    : !data.configured ? "Kein Client-Passwort hinterlegt."
+    : data.matchesCurrentNas ? "Passwort hinterlegt – automatische Anmeldung aktiv."
+    : "Passwort gehört zum vorherigen NAS-Ziel. Bitte für das aktuelle NAS neu hinterlegen.";
+}
+async function loadClientNas() {
+  if (clientNasBusy || !byId("key").value) return;
+  const request = ++clientNasRequest;
+  try {
+    const data = await adminRequest("/api/admin/nas/credentials", "GET");
+    if (request === clientNasRequest) renderClientNas(data);
+  } catch (error) {
+    if (request !== clientNasRequest) return;
+    byId("clientNasFields").disabled = true;
+    byId("clientNasStatus").textContent = error.message;
+  }
+}
+async function changeClientNas(remove) {
+  if (clientNasBusy || byId("clientNasFields").disabled || location.protocol !== "https:") return;
+  if (remove && !confirm("Automatische NAS-Anmeldung für neue Launcher-Anmeldungen deaktivieren? Bereits bestehende SMB-Sitzungen bleiben bestehen.")) return;
+  if (!remove && !byId("clientNasForm").reportValidity()) return;
+  const request = ++clientNasRequest;
+  const password = remove ? null : byId("clientNasPassword").value;
+  byId("clientNasPassword").value = "";
+  clientNasBusy = true;
+  byId("clientNasFields").disabled = true;
+  try {
+    const data = await adminRequest("/api/admin/nas/credentials", remove ? "DELETE" : "PUT",
+      remove ? undefined : {password});
+    if (request === clientNasRequest) renderClientNas(data);
+  } catch (error) {
+    if (request !== clientNasRequest) return;
+    byId("clientNasFields").disabled = false;
+    byId("clientNasStatus").textContent = error.message;
+  } finally {
+    if (request === clientNasRequest) clientNasBusy = false;
+  }
+}
+byId("clientNasForm").addEventListener("submit", event => { event.preventDefault(); changeClientNas(false); });
+byId("clientNasClear").addEventListener("click", () => changeClientNas(true));
+byId("key").addEventListener("input", resetClientNas);
+
 let savedNas = null;
 let nasBusy = false;
 let nasRequest = 0;
@@ -196,6 +254,7 @@ async function changeNas(action) {
     renderGames([]);
     await loadNas(success);
     if (savedNas) refresh(false);
+    loadClientNas();
   }
   if (savedNas) nasFeedback(message, success);
 }
@@ -218,7 +277,7 @@ async function refresh(withNas = true) {
   hideUsage();
   const key = byId("key").value;
   if (!key) { byId("message").textContent = "Bitte Admin-Schlüssel eingeben."; return; }
-  if (withNas) loadNas();
+  if (withNas) { loadNas(); loadClientNas(); }
   byId("message").textContent = "Daten werden geladen …";
   try {
     const data = await adminRequest("/api/admin/dashboard", "GET");
@@ -239,3 +298,25 @@ async function refresh(withNas = true) {
 }
 byId("refresh").addEventListener("click", refresh);
 byId("key").addEventListener("keydown", event => { if (event.key === "Enter") refresh(); });
+
+
+// Upgrade the administration page before accepting an admin key. A valid,
+// trusted TLS certificate is still required by the browser.
+async function initializeTransport() {
+  if (location.protocol === "http:") {
+    try {
+      const response = await fetch("/api/health", {cache: "no-store", redirect: "error"});
+      const health = response.ok ? await response.json() : {};
+      if (Number.isInteger(health.httpsPort) && health.httpsPort >= 1 && health.httpsPort <= 65535) {
+        const target = new URL(location.href);
+        target.protocol = "https:";
+        target.port = health.httpsPort.toString();
+        location.replace(target.href);
+        return;
+      }
+    } catch { /* Older HTTP-only installations remain usable, without automatic passwords. */ }
+  }
+  byId("key").disabled = false;
+  byId("refresh").disabled = false;
+}
+initializeTransport();

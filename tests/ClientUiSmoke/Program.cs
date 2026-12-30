@@ -223,6 +223,23 @@ internal static class Program
             Pump();
             if (window.Contents.Items[1] is not InstallationKeyWindow.Entry { Used: true })
                 throw new Exception("Usage lost after reordering");
+            // Check the actual template parts after the list generates enabled and disabled rows.
+            ThemeManager.Apply(dark);
+            window.UpdateLayout();
+            Pump();
+            for (var i = 0; i < window.Contents.Items.Count; i++)
+            {
+                var row = (ListBoxItem)window.Contents.ItemContainerGenerator.ContainerFromIndex(i);
+                var checkBox = Find<CheckBox>(row) ?? throw new Exception("Key checkbox missing");
+                checkBox.ApplyTemplate();
+                var square = checkBox.Template.FindName("KeyCheckBackground", checkBox) as Border;
+                var mark = checkBox.Template.FindName("KeyCheckMark", checkBox) as System.Windows.Shapes.Path;
+                if (square?.Background is not SolidColorBrush fill || fill.Color != Colors.White ||
+                    mark?.Stroke is not SolidColorBrush ink || ink.Color != Colors.Black ||
+                    mark.Visibility != (i == 1 ? Visibility.Visible : Visibility.Collapsed) ||
+                    checkBox.IsEnabled != (i == 0))
+                    throw new Exception("Product key checkbox contrast or used/disabled state incorrect");
+            }
             SavePreview(window, Path.Combine(output, dark ? "keys-dark.png" : "keys-light.png"));
             window.SyncUsage = _ => throw new IOException();
             window.RefreshUsageAsync().GetAwaiter().GetResult();

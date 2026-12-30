@@ -11,9 +11,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import ssl
 import sys
 from urllib.error import HTTPError
-from urllib.request import Request, urlopen
+from urllib.request import Request, build_opener, HTTPSHandler, HTTPRedirectHandler
+from urllib.parse import urlsplit, urlunsplit
 
 INSTALL = Path("/opt/lanlauncher-pi")
 
@@ -28,6 +30,9 @@ def main():
     parser.add_argument("--switch-to", nargs=2, metavar=("IP", "SHARE"),
                         help="Real switch to a second prepared test library and back")
     parser.add_argument("--folder", default="", help="Optional subfolder for --switch-to")
+    parser.add_argument("--server-url", default="http://127.0.0.1:8080",
+                        help="Server base URL, matching the TLS certificate if HTTPS is enabled")
+    parser.add_argument("--ca-file", type=Path, help="Local TLS CA certificate (no validation bypass)")
     args = parser.parse_args()
     if args.folder and not args.switch_to:
         parser.error("--folder requires --switch-to")
@@ -45,12 +50,32 @@ def main():
 
     key = Path("/etc/lanlauncher/admin-key").read_text(encoding="utf-8").strip()
 
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    base = args.server_url.rstrip("/")
+    parts = urlsplit(base)
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.query or parts.fragment:
+        parser.error("--server-url must be a plain HTTP(S) base URL")
+    if parts.scheme == "http":
+        # Probe without the admin key, then upgrade to the advertised TLS listener.
+        with build_opener(NoRedirect()).open(base + "/api/health", timeout=10) as response:
+            https_port = json.load(response).get("httpsPort")
+        if isinstance(https_port, int) and 1 <= https_port <= 65535:
+            host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+            base = urlunsplit(("https", f"{host}:{https_port}", parts.path, "", ""))
+    local_ca = Path("/etc/lanlauncher/tls/ca.crt")
+    ca = args.ca_file or (local_ca if local_ca.is_file() else None)
+    context = ssl.create_default_context(cafile=str(ca) if ca else None)
+    opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
+
     def api(path, data=None, expected=200):
-        request = Request("http://127.0.0.1:8080" + path,
+        request = Request(base + path,
                           data=None if data is None else json.dumps(data).encode(),
                           headers={"X-Admin-Key": key, "Content-Type": "application/json"})
         try:
-            response = urlopen(request, timeout=555)
+            response = opener.open(request, timeout=555)
         except HTTPError as exc:
             response = exc
         with response:
