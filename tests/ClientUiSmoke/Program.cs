@@ -46,6 +46,25 @@ internal static class Program
                 window.Show();
                 Pump();
                 window.UpdateLayout();
+                foreach (var name in new[] { "DarkModeCheckBox", "AdminModeCheckBox" })
+                {
+                    var box = (CheckBox)window.FindName(name);
+                    var original = box.IsChecked;
+                    if (name == "DarkModeCheckBox" && original != dark)
+                        throw new Exception("Settings dark mode state incorrect");
+                    foreach (var state in new[] { false, true })
+                    {
+                        box.IsChecked = state;
+                        box.ApplyTemplate();
+                        var square = box.Template.FindName("SettingsCheckBackground", box) as Border;
+                        var mark = box.Template.FindName("SettingsCheckMark", box) as System.Windows.Shapes.Path;
+                        if (square?.Background is not SolidColorBrush fill || fill.Color != Colors.White ||
+                            mark?.Stroke is not SolidColorBrush ink || ink.Color != Colors.Black ||
+                            mark.Visibility != (state ? Visibility.Visible : Visibility.Collapsed))
+                            throw new Exception("Settings checkbox contrast or state incorrect: " + name);
+                    }
+                    box.IsChecked = original;
+                }
                 var root = (FrameworkElement)window.Content;
                 var panel = Find<DiagnosticsPanel>(root) ?? throw new Exception("Diagnosis panel missing");
                 var list = (ListBox)panel.FindName("EntriesList");

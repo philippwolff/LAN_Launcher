@@ -128,12 +128,18 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_json(self, status, data):
         payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(payload)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Connection", "close")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError):
+            # A disconnected client is not a NAS error; do not write a second response.
+            self.close_connection = True
+            self.log_error("Client connection closed while writing JSON response (%s)", status)
 
     def send_html(self, page):
         data = page.encode("utf-8")

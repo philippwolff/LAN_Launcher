@@ -236,10 +236,12 @@ public partial class MainWindow : Window
     private async void Connect_Click(object sender, RoutedEventArgs e)
     {
         if (connecting) return;
+        if (refreshInProgress || presenceGate.CurrentCount == 0) { StatusText.Text = "Bitte den laufenden Server-Abruf kurz abwarten."; return; }
         if (activeTransfers.Count > 0) { StatusText.Text = "Bitte laufende Übertragungen zuerst beenden."; return; }
         connecting = true;
         timer.Stop();
         serverConnected = false;
+        presenceSession = null;
         serverNasLogin = null;
         using var logOperation = ClientLog.BeginOperation("Anmeldung");
         using var logSecret = LogPrivacy.Protect(LoginAdminKeyBox.Password);
@@ -280,10 +282,7 @@ public partial class MainWindow : Window
                 ClientLog.Write(LogSeverity.INFO, "Anmeldung", "Server-Admin-Prüfung erfolgreich.");
                 verifiedAdminKey = suppliedKey;
             }
-            using var joinRequest = new HttpRequestMessage(HttpMethod.Post, server + "/api/join")
-            {
-                Content = JsonContent.Create(new JoinRequest(name, clientId))
-            };
+            using var joinRequest = PresenceReporter.JsonPost(server + "/api/join", new JoinRequest(name, clientId));
             // The version header opts in to the new join response; it contains no secret.
             joinRequest.Headers.Add(ServerNasLogin.HeaderName, "1");
             if (verifiedAdminKey is not null)
@@ -306,6 +305,7 @@ public partial class MainWindow : Window
             libraryParents.Clear();
             serverConnected = true;
             activeAdminKey = verifiedAdminKey;
+            presenceSession = new PresenceSession(server, name, clientId, verifiedAdminKey);
             AdminGamesGroup.IsEnabled = activeAdminKey is not null;
             settings.LastSuccessfulServer = server;
             settings.Save();
@@ -338,6 +338,7 @@ public partial class MainWindow : Window
         {
             ClientLog.Write(LogSeverity.ERROR, "Server", "Server-Verbindung fehlgeschlagen.", ex);
             serverConnected = false;
+            presenceSession = null;
             serverNasLogin = null;
             timer.Stop();
             var hint = server?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true
@@ -352,7 +353,15 @@ public partial class MainWindow : Window
         refreshInProgress = true;
         try
         {
-            await UpdatePresenceAsync();
+            // Presence is independent of the catalog: a failed heartbeat must not
+            // suppress the player list or library when the server can still serve them.
+            string? presenceWarning = null;
+            try { await UpdatePresenceAsync(); }
+            catch (Exception ex)
+            {
+                ClientLog.Write(LogSeverity.WARN, "Server", "Statusabruf (POST /api/status) fehlgeschlagen; Bibliotheksabruf läuft weiter.", ex);
+                presenceWarning = ex is OperationCanceledException ? "Zeitüberschreitung" : ex.Message;
+            }
             var players = await http.GetFromJsonAsync<PlayerInfo[]>(server + "/api/players") ?? [];
             if (refreshLibrary)
             {
@@ -383,7 +392,8 @@ public partial class MainWindow : Window
                     ? "Spielt: " + (gameNames.TryGetValue(p.GameId, out var title) ? title : p.GameId)
                     : "Online")).ToArray();
             consecutiveRefreshFailures = 0;
-            StatusText.Text = "Verbunden — " + players.Length + " Spieler online";
+            StatusText.Text = "Verbunden — " + players.Length + " Spieler online" +
+                (presenceWarning is null ? "" : " — eigener Status unbestätigt: " + presenceWarning);
         }
         catch (Exception ex)
         {

@@ -33,6 +33,7 @@ try
     catch (ArgumentException) { Check(true, "Traversal rejected"); }
 
     await ServerNasLoginRegression.RunAsync(Check);
+    await PresenceRegression.RunAsync(Check);
 
     using var http = new HttpClient(new Handler(false));
     var target = Path.Combine(directory, "package.zip");

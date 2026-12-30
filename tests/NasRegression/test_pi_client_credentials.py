@@ -218,9 +218,27 @@ class TlsWireTests(unittest.TestCase):
                     with reply:
                         self.assertEqual(reply.status, expected)
                         self.assertEqual(reply.headers.get("Cache-Control"), "no-store")
+                        self.assertEqual(reply.headers.get("Connection"), "close")
+                        self.assertIsNotNone(reply.headers.get("Content-Length"))
                         return json.load(reply)
 
                 self.assertEqual(api(False, "/api/health")["httpsPort"], tls.server_port)
+                # Simulate the client heartbeat and loss of volatile player state on restart.
+                join = {"name": "heartbeat", "clientId": "presence-regression"}
+                heartbeat = {"clientId": join["clientId"], "status": "Im Spiel", "gameId": "game"}
+                for secure in (False, True):
+                    with server.LOCK:
+                        server.PLAYERS.clear()
+                    api(secure, "/api/status", heartbeat, expected=404)
+                    result = api(secure, "/api/join", join, admin=secure)
+                    self.assertEqual(result["role"], "Admin" if secure else "User")
+                    for _ in range(3):
+                        self.assertEqual(api(secure, "/api/status", heartbeat), {})
+                    players = api(secure, "/api/players")
+                    self.assertEqual(players[0]["status"], "Im Spiel")
+                    self.assertEqual(players[0]["gameId"], "game")
+                with server.LOCK:
+                    server.PLAYERS.clear()
                 with self.assertRaises(URLError):
                     api(True, "/api/health", trust=False)
                 route = "/api/admin/nas/credentials"

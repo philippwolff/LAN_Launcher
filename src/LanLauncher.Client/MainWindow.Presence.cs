@@ -1,5 +1,6 @@
 using System.Diagnostics;
-using System.Net.Http.Json;
+using System.Net.Http;
+using LanLauncher.Client.Logging;
 using LanLauncher.Shared;
 
 namespace LanLauncher.Client;
@@ -7,37 +8,44 @@ namespace LanLauncher.Client;
 public partial class MainWindow
 {
     private readonly SemaphoreSlim presenceGate = new(1, 1);
+    private readonly HttpClient presenceHttp = new(new HttpClientHandler { AllowAutoRedirect = false })
+        { Timeout = TimeSpan.FromSeconds(5) };
+    private PresenceSession? presenceSession;
     private Process? runningGameProcess;
     private string? runningGameId;
 
     private async Task UpdatePresenceAsync()
     {
-        if (server is null) return;
-        if (runningGameProcess is not null)
+        var session = presenceSession;
+        if (session is null || !serverConnected) return;
+        await presenceGate.WaitAsync();
+        try
         {
-            try
+            if (!ReferenceEquals(session, presenceSession) || !serverConnected) return;
+            if (runningGameProcess is not null)
             {
-                if (runningGameProcess.HasExited)
+                try
                 {
-                    runningGameProcess.Dispose();
+                    if (runningGameProcess.HasExited)
+                    {
+                        runningGameProcess.Dispose();
+                        runningGameProcess = null;
+                        runningGameId = null;
+                    }
+                }
+                catch (InvalidOperationException)
+                {
                     runningGameProcess = null;
                     runningGameId = null;
                 }
             }
-            catch (InvalidOperationException)
-            {
-                runningGameProcess = null;
-                runningGameId = null;
-            }
-        }
-        var playing = runningGameProcess is not null && runningGameId is not null;
-        var endpoint = server + "/api/status";
-        var status = new StatusRequest(clientId, playing ? "Im Spiel" : "Online", playing ? runningGameId : null);
-        await presenceGate.WaitAsync();
-        try
-        {
-            using var response = await http.PostAsJsonAsync(endpoint, status);
-            response.EnsureSuccessStatusCode();
+            var playing = runningGameProcess is not null && runningGameId is not null;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+            using var secret = LogPrivacy.Protect(session.AdminKey);
+            var rejoined = await PresenceReporter.ReportAsync(presenceHttp, session,
+                playing ? "Im Spiel" : "Online", playing ? runningGameId : null, timeout.Token);
+            if (rejoined && ReferenceEquals(session, presenceSession))
+                ClientLog.Write(LogSeverity.INFO, "Server", "Player-Status nach automatischer Wiederanmeldung wiederhergestellt.");
         }
         finally { presenceGate.Release(); }
     }
@@ -66,6 +74,6 @@ public partial class MainWindow
     private async Task UpdatePresenceAsyncSafely()
     {
         try { await UpdatePresenceAsync(); }
-        catch (Exception) { /* Next periodic refresh retries presence. */ }
+        catch (Exception ex) { ClientLog.Write(LogSeverity.WARN, "Server", "Spielstatus konnte nicht gesendet werden; erneuter Abruf folgt.", ex); }
     }
 }
