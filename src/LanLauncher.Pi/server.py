@@ -272,7 +272,7 @@ class Handler(BaseHTTPRequestHandler):
                            for key, v in PLAYERS.items() if now - v["seen"] < 45]
             return self.send_json(200, {
                 "status": "Online", "port": self.server.server_port,
-                "serverType": "Raspberry Pi", "storage": {
+                "serverType": "Linux-Server", "storage": {
                     "total": usage.total, "used": usage.used, "free": usage.free,
                     "path": str(self.server.root)},
                 "players": players, "games": self.games(),
@@ -501,7 +501,7 @@ def main():
         server.smb_share = (args.smb_share or nas.DEFAULT.unc).rstrip("\\")
     server.admin_key = True
     server.admin_digest = hashlib.sha256(key.encode()).digest()
-    print(f"LAN Launcher Pi läuft auf {args.host}:{args.port}; NAS: {args.root}", flush=True)
+    print(f"LAN Launcher Linux-Server läuft auf {args.host}:{args.port}; NAS: {args.root}", flush=True)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

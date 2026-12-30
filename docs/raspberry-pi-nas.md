@@ -114,3 +114,53 @@ Für den abschließenden Integrationstest zwei vorbereitete Testbibliotheken
 verwenden. Einen Download starten und die Wechselsperre prüfen. Nach dessen
 Ende wechseln, `findmnt`, `/api/capabilities` und beide Pakettypen prüfen.
 Nach einem Neustart und einem Update dieselben Prüfungen wiederholen.
+
+
+## Untersuchung des systemd-Hilfsdienstes (Ausgangsstand 193a500)
+
+Die manuelle Probe mit root erreichte das NAS, während HTTP-Test und -Übernahme
+den generischen Fehler zurückgaben. Der manuelle Aufruf von `run_check` umgeht
+jedoch insbesondere den Socket, die Dateisperre und das Lesen/Umschreiben der
+fstab im Elternprozess. Er reproduziert die Unit-Beschränkungen nicht.
+Die konkrete erste Ausnahme auf dem Ubuntu-Laptop ist aus den bisherigen
+Journalmeldungen nicht nachweisbar, da der bisherige Helper sie verschluckte.
+Auch die Meldung über die erfolgreiche Beendigung des Dienstes ist kein Beweis
+für einen erfolgreichen Test: Der alte Helper schrieb eine Fehlerantwort und
+beendete Python trotzdem mit 0.
+
+Korrigiert wurden unabhängig davon mehrere Fehlerpfade:
+
+- Die ursprünglichen stdin/stdout-Pipes waren bereits getrennt. Dies wurde
+  mit einem echten Socketpair bestätigt. Der neue Worker definiert alle drei
+  Standard-Streams, close_fds, Arbeitsverzeichnis und eine kleine Umgebung
+  ohne Passwortvariablen ausdrücklich; ein Socket-FD-Problem ist nicht bewiesen.
+- `stderr` von mount, unshare, Worker und systemctl wird nicht mehr verworfen,
+  sondern nach numerischem Fehlercode / bekannten Kategorien ausgewertet.
+  Stackframes enthalten nur Modulbasename, Funktion und Zeile, Ausnahmetyp
+  und ggf. errno; keine Exception-Nachricht, lokalen Werte, Befehlsargumente
+  oder Credentials.
+- Die Probe bleibt in einem privaten Mount-Namespace. Ein Timeout beendet die
+  gesamte Prüfprozessgruppe (auch nach dem UID/GID-Wechsel), nicht lediglich
+  einen einzelnen Elternprozess. Der ursprüngliche Fehler bleibt erhalten,
+  wenn auch das Entfernen des temporären Mountpunkts fehlschlägt.
+- Die bisherige CapabilityBoundingSet-Liste, NoNewPrivileges und
+  RestrictAddressFamilies bleiben erhalten. Nur CAP_KILL kommt hinzu, damit
+  der Root-Helper den zu lan-manager heruntergestuften Prüfprozess im Timeout
+  tatsächlich beenden kann. Die Mount- und Identitäts-Capabilities sind
+  unverändert. Ein schneller HTTP-400-Fehler ist damit noch nicht kausal erklärt.
+- Bei unerwarteten Fehlern sendet der Helper weiterhin eine strukturierte
+  Antwort, beendet sich aber mit Status 1. Bei normalen, erwarteten NAS-Fehlern
+  bleibt die Antwort die maßgebliche Erfolgskontrolle.
+- Die Übernahme behält die frühere fstab-Zeile und Mount-Prüfung im Fehlerfall;
+  auch wenn das Stoppen des neuen Mounts scheitert, wird nach Wiederherstellung
+  der fstab ein daemon-reload versucht. Kein Force-Unmount.
+- Der Updater installiert alle benötigten Dateien und migriert bekannte alte
+  Startbedingungen in lokalen Drop-ins mit Sicherung. Unbekannte
+  Administratoreinstellungen werden nicht pauschal gelöscht.
+
+Der [Integrationstest](../src/LanLauncher.Pi/README.md#integrationstest-auf-dem-installierten-linux-server)
+vergleicht root-Probe und HTTP über den tatsächlich installierten
+socket-aktivierten Dienst. Die vollständige Reproduktion erfordert weiterhin
+einen echten systemd-Host, CIFS und die Test-NAS. Der Python- und
+Socketpair-Test allein ersetzt diese Prüfung nicht. Der Windows-Server und
+der direkte SMB-Transport werden nicht geändert.

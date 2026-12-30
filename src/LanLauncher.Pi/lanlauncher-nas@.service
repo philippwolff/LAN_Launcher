@@ -11,5 +11,7 @@ StandardError=journal
 UMask=0077
 NoNewPrivileges=true
 RuntimeMaxSec=9min
+WorkingDirectory=/opt/lanlauncher-pi
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
-CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SETPCAP
+# The timeout must be able to terminate a probe that has dropped to lan-manager.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETUID CAP_SETGID CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_CHOWN CAP_FOWNER CAP_SETPCAP CAP_KILL

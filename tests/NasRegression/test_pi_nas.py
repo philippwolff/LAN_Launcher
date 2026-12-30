@@ -1,9 +1,12 @@
 """Linux NAS tests. Only temporary files, no root privileges, SMB server or systemd required."""
 import hashlib
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
 import socketserver
+import socket
 import subprocess
 import sys
 import tempfile
@@ -18,6 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src" / "LanLaunche
 import nas
 import nas_helper as helper
 import server
+import service_migration
 
 OLD = nas.DEFAULT
 NEW = nas.Config("192.168.68.251", "LAN Daten", "LAN Party/Sommer 2026/Archiv")
@@ -140,14 +144,14 @@ class ConfigTests(unittest.TestCase):
 
     def test_connection_failure(self):
         with patch.object(nas.socket, "create_connection", side_effect=TimeoutError), \
-                patch.object(helper.subprocess, "run") as run:
+                patch.object(helper, "run_worker") as run:
             with self.assertRaisesRegex(nas.NasError, "445"):
                 helper.run_check(NEW)
             run.assert_not_called()
 
     def test_private_namespace_and_timeout_cleanup(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(nas, "reachable"), \
-                patch.object(subprocess, "run", side_effect=subprocess.TimeoutExpired("probe", 35)) as run:
+                patch.object(helper, "run_worker", side_effect=nas.NasError("Zeitüberschreitung")) as run:
             target = Path(temp) / "probe"
             target.mkdir()
             with patch.object(tempfile, "mkdtemp", return_value=str(target)), \
@@ -157,7 +161,7 @@ class ConfigTests(unittest.TestCase):
             command = run.call_args.args[0]
             self.assertEqual(command[:4], ["/usr/bin/unshare", "--mount", "--propagation", "private"])
             self.assertEqual(command[-2:], ["--probe", str(target)])
-            self.assertEqual(json.loads(run.call_args.kwargs["input"]), NEW._asdict())
+            self.assertEqual(json.loads(run.call_args.args[1]), NEW._asdict())
 
     def test_mountinfo_formats_and_stale_folder(self):
         source = NEW.source.replace(" ", r"\040")
@@ -169,6 +173,113 @@ class ConfigTests(unittest.TestCase):
                 self.assertTrue(nas.mounted(NEW))
                 self.assertFalse(nas.mounted(NEW._replace(folder="Anderer Ordner")))
                 self.assertFalse(nas.mounted(NEW._replace(folder="")))
+
+
+class WorkerDiagnosticsTests(unittest.TestCase):
+    def test_sanitized_trace_and_command_errors(self):
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            try:
+                raise PermissionError(13, "password=TOP_SECRET", "/private/TOP_SECRET")
+            except PermissionError as exc:
+                helper.log_exception("probe", exc)
+            helper.command_diagnostics("mount", 32, b"mount error(13): Permission denied password=TOP_SECRET")
+            helper.command_diagnostics("systemctl", 1, b"Failed to connect to bus. TOP_SECRET")
+        self.assertIn("errno=13", log.getvalue())
+        self.assertIn("type=PermissionError", log.getvalue())
+        self.assertIn("function=test_sanitized_trace_and_command_errors", log.getvalue())
+        self.assertIn("mount_errno=13", log.getvalue())
+        self.assertIn("categories=SYSTEMD_BUS", log.getvalue())
+        self.assertNotIn("TOP_SECRET", log.getvalue())
+
+    def test_worker_stderr_and_timeout(self):
+        code = ("import sys; sys.stderr.write('NAS-DIAG probe exception type=PermissionError errno=13\\n'); "
+                "sys.stderr.write('password=TOP_SECRET\\n'); sys.stdout.write('{\"ok\": true}')")
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            result = helper.run_worker([sys.executable, "-c", code], b"{}", "probe")
+            self.assertEqual(json.loads(result.stdout), {"ok": True})
+            with self.assertRaisesRegex(nas.NasError, "Zeitüberschreitung"):
+                helper.run_worker([sys.executable, "-c", "import time; time.sleep(20)"], b"", "probe", timeout=.2)
+        self.assertIn("type=PermissionError errno=13", log.getvalue())
+        self.assertIn("timeout", log.getvalue())
+        self.assertNotIn("TOP_SECRET", log.getvalue())
+
+    def test_accepted_socket_and_child_pipes(self):
+        # Real connected AF_UNIX sockets, piped worker and protocol via fd 0/1
+        # as in an Accept=yes systemd service. Only privileged operations are stubbed.
+        source = str(Path(helper.__file__).parent)
+        worker = ("import os, stat, sys, json; data=json.load(sys.stdin); "
+                  "assert stat.S_ISFIFO(os.fstat(0).st_mode); assert stat.S_ISFIFO(os.fstat(1).st_mode); "
+                  "assert stat.S_ISFIFO(os.fstat(2).st_mode); assert 'PASSWD' not in os.environ; "
+                  "assert data['action']=='test'; print(json.dumps({'ok': True}))")
+        script = ("import sys, json; sys.path.insert(0, " + repr(source) + "); import nas_helper as h; "
+                  "h.os.getuid=lambda:0; "
+                  "exec(" + repr("def handle(data):\n    result=h.run_worker([sys.executable, '-c', "
+                                + repr(worker) + "], json.dumps(data).encode(), 'probe')\n"
+                                "    assert json.loads(result.stdout)['ok']\n") + "); "
+                  "h.handle=handle; sys.exit(h.main())")
+        client, accepted = socket.socketpair()
+        with client, accepted:
+            process = subprocess.Popen([sys.executable, "-c", script], stdin=accepted, stdout=accepted,
+                                       stderr=subprocess.PIPE, close_fds=True,
+                                       env=dict(os.environ, PASSWD="TOP_SECRET"))
+            try:
+                accepted.close()
+                client.settimeout(5)
+                client.sendall(b'{"action":"test"}\n')
+                with client.makefile("rb") as stream:
+                    response = json.loads(stream.readline())
+                _, stderr = process.communicate(timeout=5)
+                self.assertEqual(response, {"ok": True}, stderr)
+                self.assertEqual(process.returncode, 0)
+                self.assertIn(b"stdin=49152", stderr)  # S_IFSOCK, not a terminal
+                self.assertNotIn(b"TOP_SECRET", stderr)
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                    process.wait()
+
+    def test_unexpected_socket_failure_is_logged_and_nonzero(self):
+        class Input:
+            buffer = io.BytesIO(b'{"action":"test"}\n')
+
+        with patch.object(helper.os, "getuid", return_value=0), \
+                patch.object(sys, "stdin", Input()), patch.object(sys, "argv", ["nas_helper.py"]), \
+                patch.object(helper, "handle", side_effect=RuntimeError("password=TOP_SECRET")), \
+                contextlib.redirect_stderr(io.StringIO()) as err, \
+                contextlib.redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(helper.main(), 1)
+        self.assertIn("Details im systemd-Journal", json.loads(out.getvalue())["error"])
+        self.assertIn("type=RuntimeError", err.getvalue())
+        self.assertNotIn("TOP_SECRET", err.getvalue() + out.getvalue())
+
+    def test_migration_preserves_custom_settings(self):
+        original = ("[Unit]\nDescription=LAN Launcher NAS Management Server\n"
+                    "ConditionPathIsMountPoint=/mnt/lanlauncher-nas\n"
+                    "ConditionPathExists=/etc/lanlauncher/admin-key\n"
+                    "RequiresMountsFor=/mnt/lanlauncher-nas\n"
+                    "RequiresMountsFor=/mnt/custom /mnt/lanlauncher-nas\n"
+                    "[Service]\nUser=lan-manager\nReadWritePaths=/mnt/lanlauncher-nas\n"
+                    "ReadWritePaths=/srv/custom\n")
+        result = service_migration.migrated(original)
+        self.assertEqual(result.count("# LAN Launcher NAS migration:"), 3)
+        self.assertIn("Description=LAN Launcher NAS Management Server", result)
+        self.assertIn("ConditionPathExists=/etc/lanlauncher/admin-key", result)
+        self.assertIn("RequiresMountsFor=/mnt/custom /mnt/lanlauncher-nas", result)
+        self.assertIn("User=lan-manager", result)
+        self.assertIn("ReadWritePaths=/srv/custom", result)
+        self.assertEqual(service_migration.migrated(result), result)
+
+    def test_cleanup_failure_does_not_mask_original(self):
+        with patch.object(nas, "reachable"), patch.object(tempfile, "mkdtemp", return_value="/run/test-probe"), \
+                patch.object(helper, "run_worker", side_effect=nas.NasError("original")), \
+                patch.object(os, "rmdir", side_effect=PermissionError(13, "TOP_SECRET")), \
+                contextlib.redirect_stderr(io.StringIO()) as log:
+            with self.assertRaisesRegex(nas.NasError, "original"):
+                helper.run_check(NEW)
+            self.assertIn("cleanup exception", log.getvalue())
+            self.assertNotIn("TOP_SECRET", log.getvalue())
 
 
 class SocketWorker(socketserver.StreamRequestHandler):
@@ -336,6 +447,22 @@ class SwitchTests(unittest.TestCase):
         self.api("admin/nas/apply", NEW._asdict(), 400)
         self.assertEqual(nas.FSTAB.read_bytes(), self.original + b"# unrelated edit\n")
         self.assertTrue(nas.mounted(OLD))
+
+    def test_rollback_reloads_fstab_even_if_new_mount_cannot_stop(self):
+        def systemctl(*args):
+            if args[0] == "stop" and nas.current() == OLD and nas.mounted(NEW):
+                self.commands.append(args)
+                raise nas.NasError("Mount noch in Benutzung.")
+            return self.systemctl(*args)
+
+        self.failure = "verify"
+        with patch.object(helper, "systemctl", side_effect=systemctl):
+            message = self.api("admin/nas/apply", NEW._asdict(), 400)["error"]
+        self.assertIn("unvollständig", message)
+        self.assertEqual(nas.FSTAB.read_bytes(), self.original)
+        self.assertEqual(self.commands[-1], ("daemon-reload",))
+        self.assertTrue(nas.mounted(NEW))  # never force-unmount or pretend rollback succeeded
+        self.assertEqual(self.files, [contents(root) for root in self.roots.values()])
 
     def test_existing_entry_without_automount(self):
         nas.FSTAB.write_bytes(self.original.replace(b",x-systemd.automount", b""))

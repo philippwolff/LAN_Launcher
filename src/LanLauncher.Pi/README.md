@@ -43,9 +43,16 @@ und die Units unter `/etc/systemd/system`, setzt die Dateirechte und startet
 Socket und Server. Es belässt die Inhalte beider Schlüsseldateien und die
 NAS-Einstellungen in `/etc`. Nur der Update-Benutzer benötigt für die
 Installation `sudo`. Keine sudoers-Regel für den Webserver einrichten.
-Die Gruppe `lanlauncher-nas` ist dem Dienst vorbehalten. Eigene systemd-Drop-ins
-mit `RequiresMountsFor`, `ReadWritePaths` für den Mount oder veralteten
-`ExecStart`-Argumenten vorab prüfen.
+Die Gruppe `lanlauncher-nas` ist dem Dienst vorbehalten. Alte, alleinstehende
+`ConditionPathIsMountPoint=/mnt/lanlauncher-nas`, `RequiresMountsFor=/mnt/lanlauncher-nas`
+und `ReadWritePaths=/mnt/lanlauncher-nas` in lokalen Service-Drop-ins werden
+automatisch auskommentiert. Die jeweiligen Originale bleiben als root-geschützte
+`.bak`-Dateien im Drop-in-Verzeichnis erhalten. Andere Anweisungen bleiben
+unverändert. Wenn weitere abweichende Einstellungen in der effektiven Unit
+gefunden werden, bricht das Skript mit einem Hinweis ab, statt eigene
+Administratoreinstellungen zu überschreiben. Eine ältere Installation mit
+einer anderen SMB-Zugangsdaten-Datei oder einem anderen Dienstbenutzer muss
+vorab auf die oben dokumentierten Pfade bzw. `lan-manager` migriert werden.
 
 ## NAS-Konfiguration verwenden
 
@@ -91,7 +98,19 @@ sind für den Server unsichtbar. Diese vor einem Wechsel beenden. Details zum
 
 Bei einer fehlgeschlagenen Einbindung stellt der Hilfsdienst den bisherigen
 Eintrag wieder her, lädt systemd neu und startet den bisherigen Mount. Wenn
-auch das alte NAS nicht erreichbar ist, zeigt das Dashboard den Fehler an.
+auch das alte NAS nicht erreichbar ist oder ein Mount noch anderweitig verwendet
+wird, zeigt das Dashboard den Fehler an; die Sicherung bleibt erhalten.
+Es gibt keinen erzwungenen oder Lazy-Unmount. Ein Stromausfall oder ein vom
+Kernel dauerhaft blockierter Mount ist nicht durch einen Python-Fehlerhandler
+absicherbar und kann manuelle Wiederherstellung benötigen.
+
+Der Hilfsdienst protokolliert jetzt `NAS-DIAG`-Einträge mit Phase, UID/GID,
+Capability-Masken, NoNewPrivs, Seccomp, Typ der Protokoll-Dateideskriptoren,
+Exit-Code, bekannten Fehlerkategorien und bereinigten Stackframes.
+Weder SMB-Zugangsdaten noch Request-Inhalte, Admin-Schlüssel, rohe
+Fehlerausgaben oder die gesamte Prozessumgebung werden ausgegeben.
+Ein erwarteter NAS-Fehler ist weiterhin eine reguläre JSON-Antwort; bei einem
+unerwarteten Workerfehler endet auch der systemd-Hilfsdienst mit Fehlerstatus.
 Vor einer manuellen Wiederherstellung nur den betroffenen Eintrag mit der
 Sicherung vergleichen. Andere fstab-Änderungen erhalten.
 
@@ -102,6 +121,30 @@ sudo journalctl -u lanlauncher-pi.service -u 'lanlauncher-nas@*' -n 50 --no-page
 findmnt --mountpoint /mnt/lanlauncher-nas --output SOURCE,TARGET,FSTYPE
 curl http://127.0.0.1:8080/api/capabilities
 curl http://127.0.0.1:8080/api/games
+```
+
+
+### Integrationstest auf dem installierten Linux-Server
+
+Nach dem Update und ohne laufende Transfers:
+
+```bash
+cd ~/LAN_Launcher && sudo python3 -B tests/NasRegression/test_pi_nas_systemd.py
+```
+
+Dieser Test verwendet die installierte Version, prüft dieselbe Konfiguration
+direkt als root (Probe und vollständiger Helper inklusive Sperre) und zweimal
+über die echten HTTP- und systemd-Socket-Pfade und vergleicht die fstab. Er verändert den Mount nicht. Wie die Web-Prüfung
+erzeugt und löscht er kleine Testdateien auf der NAS. Die optionale Übernahme
+eines zweiten vorbereiteten Testziels erfolgt mit
+`--switch-to IP FREIGABE --folder UNTERORDNER` und stellt das vorherige Ziel
+anschließend wieder her. Diese Option ausschließlich auf einer Testinstallation
+und mit beendeten (auch nicht gemeldeten) Transfers nutzen.
+
+Bei einem Fehler die bereinigten Einträge abrufen:
+
+```bash
+sudo journalctl -u 'lanlauncher-nas@*.service' --since '10 minutes ago' --no-pager -l
 ```
 
 ## Neue Testinstallation

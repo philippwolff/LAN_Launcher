@@ -5,11 +5,14 @@ import json
 import os
 from pathlib import Path
 import pwd
+import re
 import secrets
+import signal
 import stat
 import subprocess
 import sys
 import tempfile
+import traceback
 
 import nas
 from nas import Config, NasError
@@ -20,6 +23,107 @@ MOUNT = r"mnt-lanlauncher\x2dnas.mount"
 AUTOMOUNT = r"mnt-lanlauncher\x2dnas.automount"
 WORKER = ["/usr/bin/python3", "-EsB", str(Path(__file__).resolve())]
 LIMIT = 8192
+# The socket is a protocol, not a terminal. Do not inherit password variables,
+# user PATHs, locale-specific messages or bus addresses into root commands.
+COMMAND_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LANG": "C", "LC_ALL": "C"}
+GENERIC_ERROR = "NAS-Hilfsdienst fehlgeschlagen. Details im systemd-Journal."
+DIAGNOSTIC_PREFIX = "NAS-DIAG"
+
+
+class WorkerFailure(NasError):
+    """The worker itself failed, not merely a rejected NAS configuration."""
+
+
+def diagnostic(stage, event, **fields):
+    # Only caller-defined stages/events and non-secret scalar fields are used.
+    # No exception messages, source lines, local variables, request data, paths,
+    # credentials, subprocess command lines or environment contents.
+    print(DIAGNOSTIC_PREFIX, stage, event, *(
+        f"{key}={value}" for key, value in fields.items()), file=sys.stderr, flush=True)
+
+
+def log_exception(stage, exc):
+    diagnostic(stage, "exception", type=type(exc).__name__,
+               errno=exc.errno if isinstance(exc, OSError) else None)
+    for frame in traceback.extract_tb(exc.__traceback__):
+        # Filename basename and function from our code / stdlib, not frame locals.
+        diagnostic(stage, "frame", file=Path(frame.filename).name, line=frame.lineno,
+                   function=frame.name.replace(" ", "_"))
+
+
+def context(stage):
+    try:
+        # Fixed allowlist, no environment dump or command arguments.
+        allowed = {"CapEff", "CapBnd", "NoNewPrivs", "Seccomp"}
+        fields = {}
+        for line in Path("/proc/self/status").read_text().splitlines():
+            key, _, value = line.partition(":")
+            if key in allowed and re.fullmatch(r"[a-fA-F0-9]+", value.strip()):
+                fields[key] = value.strip()
+        diagnostic(stage, "context", uid=os.geteuid(), gid=os.getegid(),
+                   stdin=stat.S_IFMT(os.fstat(0).st_mode),
+                   stdout=stat.S_IFMT(os.fstat(1).st_mode), **fields)
+    except OSError as exc:
+        log_exception(stage, exc)
+
+
+def command_diagnostics(stage, code, stderr):
+    # Commands may echo mount options or passwords on error. Keep only the
+    # numeric errno and known error categories, never arbitrary stderr text.
+    raw = stderr or b""
+    mount_errno = re.search(rb"mount error\((\d{1,4})\)", raw)
+    categories = {
+        b"operation not permitted": "EPERM",
+        b"permission denied": "EACCES",
+        b"no such file or directory": "ENOENT",
+        b"invalid argument": "EINVAL",
+        b"device or resource busy": "EBUSY",
+        b"connection timed out": "TIMEOUT",
+        b"unable to apply new capability set": "CAPABILITY_SET",
+        b"failed to connect to bus": "SYSTEMD_BUS",
+    }
+    findings = ",".join(value for phrase, value in categories.items() if phrase in raw.lower())
+    diagnostic(stage, "command", exit=code, stderr_bytes=len(raw),
+               mount_errno=int(mount_errno[1]) if mount_errno else None,
+               categories=findings or "none")
+
+
+def worker_diagnostics(stderr):
+    # Only our own tightly constrained diagnostics can be relayed from the
+    # Python worker. All mount/systemctl output is already classified there.
+    # unshare/runtime diagnostics outside this format get a safe summary.
+    for line in (stderr or b"").splitlines():
+        if re.fullmatch(rb"NAS-DIAG (?:request|lock|configuration|reachability|namespace|mount|identity|"
+                        rb"access|verify|probe|cleanup|systemctl|apply|rollback|response)"
+                        rb" (?:context|exception|frame|command|start|ok|rejected|timeout)"
+                        rb"(?: (?:uid|gid|stdin|stdout|CapEff|CapBnd|NoNewPrivs|Seccomp|type|errno|"
+                        rb"file|line|function|exit|stderr_bytes|mount_errno|categories|seconds)"
+                        rb"=[A-Za-z0-9_.,<>/+:-]{1,128}){0,14}", line):
+            print(line.decode("ascii"), file=sys.stderr, flush=True)
+
+
+def run_worker(command, data, stage, timeout=35):
+    # All stdio is replaced with private pipes; the accepted socket and lock
+    # cannot survive exec. A new process group also covers mount.cifs on timeout.
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, close_fds=True, start_new_session=True,
+                          cwd="/", env=COMMAND_ENV) as process:
+        try:
+            stdout, stderr = process.communicate(data, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            diagnostic(stage, "timeout", seconds=timeout)
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            stdout, stderr = process.communicate()
+            worker_diagnostics(stderr)
+            command_diagnostics(stage, process.returncode, stderr)
+            raise NasError("Zeitüberschreitung bei der NAS-Prüfung.") from None
+        worker_diagnostics(stderr)
+        if process.returncode or stderr:
+            command_diagnostics(stage, process.returncode, stderr)
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 def options_for(options):
@@ -75,7 +179,8 @@ def check_access(root):
         label = "Zielordner" if name == "." else name
         try:
             directory = os.open(root / name, os.O_DIRECTORY | os.O_NOFOLLOW)
-        except OSError:
+        except OSError as exc:
+            log_exception("access", exc)
             raise NasError(label + " fehlt, ist ein Link oder ist nicht zugänglich.") from None
         try:
             with os.scandir(directory) as entries:
@@ -90,7 +195,8 @@ def check_access(root):
                     os.fsync(stream.fileno())
             finally:
                 os.unlink(probe, dir_fd=directory)
-        except OSError:
+        except OSError as exc:
+            log_exception("access", exc)
             raise NasError(label + " benötigt Lese- und Schreibrechte für lan-manager.") from None
         finally:
             os.close(directory)
@@ -106,18 +212,30 @@ def check_access(root):
             raise ValueError
     except FileNotFoundError:
         raise NasError("catalog.json fehlt im Zielordner.") from None
-    except OSError:
+    except OSError as exc:
+        log_exception("access", exc)
         raise NasError("catalog.json ist nicht lesbar oder nicht beschreibbar.") from None
     except (ValueError, RecursionError):
         raise NasError("catalog.json enthält keine gültige Spieleliste.") from None
 
 
 def as_manager(root):
-    account = pwd.getpwnam("lan-manager")
-    os.initgroups(account.pw_name, account.pw_gid)
-    os.setgid(account.pw_gid)
-    os.setuid(account.pw_uid)
+    diagnostic("identity", "start")
+    try:
+        account = pwd.getpwnam("lan-manager")
+        os.initgroups(account.pw_name, account.pw_gid)
+        os.setgid(account.pw_gid)
+        os.setuid(account.pw_uid)
+    except (OSError, KeyError) as exc:
+        log_exception("identity", exc)
+        raise NasError("Benutzerwechsel zu lan-manager fehlgeschlagen. systemd-Journal prüfen.") from None
+    context("identity")
+    if (account.pw_uid == 0 or os.getresuid() != (account.pw_uid,) * 3
+            or os.getresgid() != (account.pw_gid,) * 3):
+        raise NasError("Rechte des Prüfprozesses konnten nicht sicher reduziert werden.")
+    diagnostic("access", "start")
     check_access(root)
+    diagnostic("access", "ok")
 
 
 def probe(config, target):
@@ -133,10 +251,13 @@ def probe(config, target):
     options = [o for o in options if not o.startswith(("x-", "X-"))
                and o not in ("_netdev", "nofail", "noauto", "auto", "defaults")]
     options.append("nosharesock")  # force a fresh SMB session, including authentication
+    diagnostic("mount", "start")
     result = subprocess.run(["/usr/bin/mount", "-n", "-t", "cifs", config.source, str(target),
                              "-o", ",".join(options)], stdin=subprocess.DEVNULL,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, close_fds=True,
+                            cwd="/", env=COMMAND_ENV)
     if result.returncode:
+        command_diagnostics("mount", result.returncode, result.stderr)
         if b"(13)" in result.stderr:
             raise NasError("SMB-Anmeldung oder Zugriff verweigert. Zugangsdaten und Rechte prüfen.")
         if b"(2)" in result.stderr or b"(20)" in result.stderr:
@@ -144,39 +265,67 @@ def probe(config, target):
         raise NasError("SMB-Einbindung fehlgeschlagen. Freigabe, Unterordner, Anmeldung und SMB 3.0 prüfen.")
     if not nas.mounted(config, target):
         raise NasError("Die SMB-Einbindung verweist nicht auf den gewählten Unterordner.")
+    diagnostic("mount", "ok")
     as_manager(target)
 
 
 def run_check(config, verify=False):
     target = None
+    stage = "verify" if verify else "probe"
     if verify:
         command = WORKER + ["--verify"]
     else:
+        diagnostic("reachability", "start")
         nas.reachable(config)
+        diagnostic("namespace", "start")
         target = tempfile.mkdtemp(dir="/run", prefix="lanlauncher-")
         command = ["/usr/bin/unshare", "--mount", "--propagation", "private",
                    *WORKER, "--probe", target]
     try:
-        result = subprocess.run(command, input=json.dumps(config._asdict(), ensure_ascii=False).encode(),
-                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=35)
-    except subprocess.TimeoutExpired:
-        raise NasError("Zeitüberschreitung bei der NAS-Prüfung.") from None
-    finally:
+        result = run_worker(command, json.dumps(config._asdict(), ensure_ascii=False).encode(), stage)
+        if result.returncode:
+            raise WorkerFailure("NAS-Prüfdienst fehlgeschlagen. Details im systemd-Journal.")
+        try:
+            report = json.loads(result.stdout)
+        except (ValueError, UnicodeError) as exc:
+            log_exception(stage, exc)
+            raise WorkerFailure("Ungültige Antwort des NAS-Prüfdienstes. systemd-Journal prüfen.") from None
+        if not isinstance(report, dict) or report.get("ok") is not True:
+            if isinstance(report, dict) and isinstance(report.get("error"), str):
+                raise NasError(report["error"])
+            raise WorkerFailure("Ungültige Antwort des NAS-Prüfdienstes. systemd-Journal prüfen.")
+        diagnostic(stage, "ok")
+    except BaseException:
+        # A cleanup error must not replace the original diagnostic.
         if target:
-            os.rmdir(target)  # Only the empty mountpoint in the parent namespace.
-    if result.returncode:
-        raise NasError("NAS-Prüfdienst fehlgeschlagen. Installation und cifs-utils prüfen.")
-    report = json.loads(result.stdout)
-    if not report.get("ok"):
-        raise NasError(report["error"])
+            try:
+                os.rmdir(target)
+            except OSError as exc:
+                log_exception("cleanup", exc)
+        raise
+    else:
+        if target:
+            try:
+                os.rmdir(target)  # Only the empty mountpoint in the parent namespace.
+            except OSError as exc:
+                log_exception("cleanup", exc)
+                raise WorkerFailure("Temporärer NAS-Mountpunkt konnte nicht entfernt werden.") from None
 
 
 def systemctl(*args):
+    diagnostic("systemctl", "start", action=args[0])
     try:
-        subprocess.run(["/usr/bin/systemctl", *args], check=True, timeout=45,
-                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except (OSError, subprocess.SubprocessError):
-        raise NasError("systemd konnte die NAS-Einbindung nicht ändern. Mount und Automount prüfen.") from None
+        result = subprocess.run(["/usr/bin/systemctl", "--system", "--no-ask-password", *args],
+                                timeout=45, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, close_fds=True, cwd="/", env=COMMAND_ENV)
+        if not result.returncode:
+            return
+        command_diagnostics("systemctl", result.returncode, result.stderr)
+    except (OSError, subprocess.SubprocessError) as exc:
+        log_exception("systemctl", exc)
+        if isinstance(exc, subprocess.TimeoutExpired):
+            command_diagnostics("systemctl", "timeout", exc.stderr)
+    raise NasError("systemd konnte die NAS-Einbindung nicht ändern. Mount und Automount prüfen.")
 
 
 def start(automount):
@@ -207,6 +356,8 @@ def apply(config, original, replacement):
         start(True)
         run_check(config, verify=True)
     except Exception as failure:
+        if not isinstance(failure, NasError):
+            log_exception("apply", failure)
         # Restore the file even when stopping the new units fails.
         try:
             # Do not revert unrelated edits made while systemd was working.
@@ -218,28 +369,38 @@ def apply(config, original, replacement):
             elif active_line != old_line:
                 raise NasError("Der NAS-Eintrag wurde anderweitig geändert.")
             try:
-                systemctl("stop", MOUNT, AUTOMOUNT)
+                try:
+                    systemctl("stop", MOUNT, AUTOMOUNT)
+                except NasError:
+                    systemctl("stop", MOUNT)
             except NasError:
-                systemctl("stop", MOUNT)
+                # The old fstab is already on disk; make systemd use it even
+                # when the new mount is busy. Never force or lazy-unmount.
+                systemctl("daemon-reload")
+                raise
             start(auto)
             if not nas.mounted(previous):
                 raise NasError("Alter Mount fehlt.")
-        except Exception:
-            raise NasError("Rückkehr zur bisherigen Einbindung unvollständig. "
+        except Exception as exc:
+            log_exception("rollback", exc)
+            raise WorkerFailure("Rückkehr zur bisherigen Einbindung unvollständig. "
                            "fstab und /etc/lanlauncher/fstab.nas.bak prüfen.") from None
         reason = str(failure) if isinstance(failure, NasError) else "Einbindung fehlgeschlagen."
-        raise NasError(reason + " Bisherige Konfiguration wiederhergestellt.") from None
+        error = NasError if isinstance(failure, NasError) and not isinstance(failure, WorkerFailure) else WorkerFailure
+        raise error(reason + " Bisherige Konfiguration wiederhergestellt.") from None
 
 
 def handle(request):
     if not isinstance(request, dict) or set(request) != {"action", "config"} or request["action"] not in ("test", "apply"):
         raise NasError("Unzulässige NAS-Aktion.")
     config = Config.parse(request["config"])
+    diagnostic("lock", "start")
     with LOCK.open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise NasError("Eine andere NAS-Prüfung oder Änderung läuft.") from None
+        diagnostic("configuration", "start")
         original = nas.FSTAB.read_bytes()
         replacement = updated(original.decode("utf-8"), config).encode("utf-8")
         run_check(config)
@@ -248,30 +409,52 @@ def handle(request):
 
 
 def main():
+    stage = "request"
+    exit_code = 0
     try:
         if os.getuid() != 0:
             raise NasError("Nur als systemd-Hilfsdienst ausführen.")
+        context(stage)
         raw = sys.stdin.buffer.readline(LIMIT + 1)
         if len(raw) > LIMIT:
             raise NasError("Anfrage zu groß.")
-        data = json.loads(raw)
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            raise NasError("Ungültige NAS-Anfrage.") from None
         if sys.argv[1:] == ["--verify"]:
+            stage = "verify"
             if not nas.mounted(Config.parse(data)):
                 raise NasError("Der aktive CIFS-Mount entspricht nicht dem gewählten Ziel.")
             as_manager(nas.ROOT)
         elif len(sys.argv) == 3 and sys.argv[1] == "--probe":
+            stage = "probe"
             probe(Config.parse(data), Path(sys.argv[2]))
         elif len(sys.argv) == 1:
             handle(data)
         else:
             raise NasError("Ungültige Aktion.")
         response = {"ok": True}
-    except NasError as exc:
+    except WorkerFailure as exc:
+        log_exception(stage, exc)
         response = {"error": str(exc)}
-    except Exception:
-        response = {"error": "NAS-Hilfsdienst fehlgeschlagen. Installation und fstab prüfen."}
-    print(json.dumps(response), flush=True)
+        exit_code = 1
+    except NasError as exc:
+        # Known failures are protocol replies, not crashed services. Log the
+        # call site without the message (it can include input on future changes).
+        diagnostic(stage, "rejected")
+        response = {"error": str(exc)}
+    except Exception as exc:
+        log_exception(stage, exc)
+        response = {"error": GENERIC_ERROR}
+        exit_code = 1
+    try:
+        print(json.dumps(response), flush=True)
+    except OSError as exc:
+        log_exception("response", exc)
+        return 1
+    return exit_code
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

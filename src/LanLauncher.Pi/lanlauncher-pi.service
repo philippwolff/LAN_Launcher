@@ -1,5 +1,5 @@
 [Unit]
-Description=LAN Launcher Raspberry Pi NAS Management Server
+Description=LAN Launcher Linux NAS Management Server
 Wants=network-online.target lanlauncher-nas.socket
 After=network-online.target lanlauncher-nas.socket remote-fs.target
 

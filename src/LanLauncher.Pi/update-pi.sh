@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_DIR="${HOME}/LAN_Launcher"
+if [[ "${EUID}" == 0 ]]; then
+  echo "Update bitte als normaler Benutzer ohne sudo vor bash starten." >&2
+  exit 1
+fi
+REPO_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
 SOURCE_DIR="${REPO_DIR}/src/LanLauncher.Pi"
 TARGET_DIR="/opt/lanlauncher-pi"
 SERVICE="lanlauncher-pi.service"
@@ -18,7 +22,7 @@ if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
 fi
 
 git pull --ff-only
-FILES=(server.py nas.py nas_helper.py admin.html admin.js)
+FILES=(server.py nas.py nas_helper.py service_migration.py admin.html admin.js)
 UNITS=("$SERVICE" lanlauncher-nas.socket lanlauncher-nas@.service)
 for file in "${FILES[@]}" "${UNITS[@]}"; do
   [[ -f "${SOURCE_DIR}/${file}" ]] || { echo "Datei fehlt: ${file}" >&2; exit 1; }
@@ -48,6 +52,11 @@ id lan-manager >/dev/null || { echo "Dienstbenutzer lan-manager fehlt." >&2; exi
 for file in /etc/lanlauncher/{admin-key,nas-credentials}; do
   sudo test -f "$file" && sudo test ! -L "$file" || { echo "Reguläre Datei fehlt: $file" >&2; exit 1; }
 done
+# Do not replace executable code while a privileged NAS transaction is running.
+if [[ -n "$(systemctl list-units 'lanlauncher-nas@*.service' --state=active,activating,deactivating --no-legend --plain)" ]]; then
+  echo "NAS-Hilfsdienst arbeitet noch. Update nach Abschluss erneut starten." >&2
+  exit 1
+fi
 getent group lanlauncher-nas >/dev/null || sudo groupadd --system lanlauncher-nas
 sudo install -d -o root -g lanlauncher-nas -m 750 /etc/lanlauncher
 sudo chown root:lanlauncher-nas /etc/lanlauncher/admin-key
@@ -62,8 +71,22 @@ done
 for unit in "${UNITS[@]}"; do
   sudo install -o root -g root -m 644 "$SOURCE_DIR/$unit" "/etc/systemd/system/$unit"
 done
+# Migrate the exact old directives without dropping unrelated custom settings.
+sudo /usr/bin/python3 -EsB "${TARGET_DIR}/service_migration.py"
 sudo systemctl daemon-reload
-sudo systemctl enable --now lanlauncher-nas.socket
+# Refuse unfamiliar overrides instead of silently neutralizing them.
+effective_user="$(systemctl show "${SERVICE}" -p User --value)"
+effective_groups="$(systemctl show "${SERVICE}" -p SupplementaryGroups --value)"
+effective_start="$(systemctl show "${SERVICE}" -p ExecStart --value)"
+effective_mounts="$(systemctl show "${SERVICE}" -p RequiresMountsFor -p ReadWritePaths -p Conditions --value)"
+if [[ "$effective_user" != lan-manager || " $effective_groups " != *" lanlauncher-nas "* ||
+      "$effective_start" != *"--manage-nas"* || "$effective_mounts" == *"/mnt/lanlauncher-nas"* ]]; then
+  echo "Veraltetes oder abweichendes systemd-Drop-in: sudo systemctl cat ${SERVICE} prüfen." >&2
+  exit 1
+fi
+sudo systemctl enable lanlauncher-nas.socket
+sudo systemctl restart lanlauncher-nas.socket
 sudo systemctl restart "${SERVICE}"
 sleep 2
-sudo systemctl --no-pager --full status "${SERVICE}"
+sudo systemctl is-active --quiet lanlauncher-nas.socket
+sudo systemctl --no-pager --full status "${SERVICE}" lanlauncher-nas.socket
