@@ -69,6 +69,27 @@ im laufenden Serverprozess. Ein Neustart, ein längerer Ausfall der
 HTTP-Verbindung oder ein älterer Client kann einen laufenden Transfer für den
 Server unsichtbar machen.
 
+## Ein gemeinsames NAS-Konto im Windows-Client
+
+Download und Upload verwenden unabhängig von der Launcher-Rolle ausschließlich
+`launcher_admin` als SMB-Konto. Das Passwort kann pro Freigabe einmal in der
+Windows-Anmeldeinformationsverwaltung gespeichert werden. Ein bereits gespeichertes
+`launcher_admin`-Passwort wird weiterverwendet, der alte `launcher_reader`-Eintrag
+wird ignoriert. Keine Passwörter werden im Quellcode oder vom Launcher-Server
+an Clients verteilt.
+
+Wenn noch eine Windows-SMB-Sitzung mit einem anderen Konto (z. B. `launcher_reader`)
+offen ist, die betroffenen NAS-Dateien schließen, `net use` prüfen und die passende
+Freigabe einmalig trennen (z. B. `net use "\\192.168.68.250\Daten" /delete`). Danach
+im Launcher erneut verbinden. Der Launcher trennt keine bestehenden Sitzungen
+automatisch.
+
+Das gemeinsame Konto benötigt Lese- und Schreibrechte in `Games` und `Mods`.
+Die Admin-Berechtigung im Launcher bleibt für Upload und Registrierung zwingend.
+Die SMB-Rechte selbst gelten jedoch für alle Nutzer dieses Kontos, auch außerhalb
+des Launchers. Daher das Konto auf die Spielefreigabe begrenzen und nur in einem
+vertrauenswürdigen LAN verwenden. Der Linux-Mount bleibt separat konfiguriert.
+
 ## Rechte und Fehlerfälle
 
 Der Webserver nimmt die Admin-Prüfung vor dem Lesen der NAS-Anfrage vor.

@@ -143,32 +143,32 @@ public partial class MainWindow : Window
         if (ConnectAsAdminBox.IsChecked != true) LoginAdminKeyBox.Clear();
     }
 
-    private async Task EnsureNasConnectedWithPromptAsync(string share, bool admin,
+    private async Task EnsureNasConnectedWithPromptAsync(string share, bool requireWrite,
         CancellationToken token = default, Action<string>? status = null, string origin = "NAS-Anmeldung")
     {
-        using var preparation = await NasPreparation.AcquireAsync(share, admin, origin, token, status);
-        try { await EnsureNasConnectedCoreAsync(share, admin, token, preparation); }
+        using var preparation = await NasPreparation.AcquireAsync(share, requireWrite, origin, token, status);
+        try { await EnsureNasConnectedCoreAsync(share, requireWrite, token, preparation); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-        { throw new IOException(SmbAccessHelp.Explain(ex, share, write: admin), ex); }
+        { throw new IOException(SmbAccessHelp.Explain(ex, share, write: requireWrite), ex); }
     }
 
-    private async Task EnsureNasConnectedCoreAsync(string share, bool admin,
+    private async Task EnsureNasConnectedCoreAsync(string share, bool requireWrite,
         CancellationToken token, NasPreparation preparation)
     {
-        // Reuse an existing Windows SMB session first (including sessions opened with net use).
+        // Reuse a Windows SMB session only when it uses the shared NAS account.
         // Do not submit a username with a null password: that produces error 1326 on many NAS devices.
-        if (await preparation.RunAsync("Bestehenden Zugriff prüfen", () => NasShareConnection.HasRequiredAccess(share, admin, preparation), token, readOnly: true))
+        if (await preparation.RunAsync("Bestehenden Zugriff prüfen", () => NasShareConnection.TryReuseConnection(share, requireWrite, preparation), token, readOnly: !requireWrite))
             return;
 
         token.ThrowIfCancellationRequested();
-        var storedPassword = await preparation.RunAsync("Windows-Credential-Manager: CredRead für NAS-Konto", () => NasCredentialStore.Read(share, admin), token);
+        var storedPassword = await preparation.RunAsync("Windows-Credential-Manager: CredRead für NAS-Konto", () => NasCredentialStore.Read(share), token);
         using var storedSecret = LogPrivacy.Protect(storedPassword);
         if (!string.IsNullOrEmpty(storedPassword))
         {
             try
             {
                 await preparation.RunAsync("Mit gespeicherten NAS-Zugangsdaten verbinden", () =>
-                { NasShareConnection.EnsureConnected(share, admin, storedPassword, accessAlreadyChecked: true, preparation); return true; }, token);
+                { NasShareConnection.EnsureConnected(share, requireWrite, storedPassword, accessAlreadyChecked: true, preparation); return true; }, token);
                 return;
             }
             catch (Exception ex) when (NasShareConnection.IsCredentialError(ex))
@@ -181,7 +181,7 @@ public partial class MainWindow : Window
         {
             token.ThrowIfCancellationRequested();
             preparation.Report("NAS-Anmeldung erforderlich: Zugangsdaten im Dialog eingeben (UI wartet auf Benutzereingabe)");
-            var prompt = new NasCredentialsWindow(share, admin) { Owner = this };
+            var prompt = new NasCredentialsWindow(share) { Owner = this };
             using var cancelPrompt = token.Register(() => Dispatcher.BeginInvoke(() =>
             { if (prompt.IsVisible) prompt.Close(); }));
             if (prompt.ShowDialog() != true)
@@ -192,11 +192,11 @@ public partial class MainWindow : Window
             try
             {
                 await preparation.RunAsync("Mit eingegebenen NAS-Zugangsdaten verbinden", () =>
-                { NasShareConnection.EnsureConnected(share, admin, password, accessAlreadyChecked: true, preparation); return true; }, token);
+                { NasShareConnection.EnsureConnected(share, requireWrite, password, accessAlreadyChecked: true, preparation); return true; }, token);
                 token.ThrowIfCancellationRequested();
                 if (prompt.SaveInWindows)
                     await preparation.RunAsync("Windows-Credential-Manager: CredWrite für NAS-Konto", () =>
-                    { NasCredentialStore.Save(share, admin, password); return true; }, token);
+                    { NasCredentialStore.Save(share, password); return true; }, token);
                 return;
             }
             catch (Exception ex) when (NasShareConnection.IsCredentialError(ex))
@@ -275,7 +275,7 @@ public partial class MainWindow : Window
                 if (capabilities.DownloadMode == "smb" && !string.IsNullOrWhiteSpace(capabilities.SmbShare))
                 {
                     var share = capabilities.SmbShare;
-                    await EnsureNasConnectedWithPromptAsync(share, activeAdminKey is not null, origin: "Server-Anmeldung");
+                    await EnsureNasConnectedWithPromptAsync(share, requireWrite: false, origin: "Server-Anmeldung");
                 }
             }
             catch (Exception ex)
@@ -1044,7 +1044,7 @@ public partial class MainWindow : Window
                 await using var lease = capabilities.TransferLeases
                     ? await NasTransferLease.StartAsync(capabilityClient, server!, clientId, capabilities.SmbShare!, popup.Cancellation)
                     : null;
-                await EnsureNasConnectedWithPromptAsync(capabilities.SmbShare!, admin: true, popup.Cancellation, popup.SetStatus, "Upload");
+                await EnsureNasConnectedWithPromptAsync(capabilities.SmbShare!, requireWrite: true, popup.Cancellation, popup.SetStatus, "Upload");
                 popup.Cancellation.ThrowIfCancellationRequested();
                 var gameId = Guid.NewGuid().ToString("N");
                 var isMod = modConfiguration is not null;
@@ -1277,7 +1277,7 @@ public partial class MainWindow : Window
                     downloadClient, server!, game.Id, tempPackage,
                     (received, total) => popup.Update(received, total, showDownloadSpeed: true),
                     popup.Cancellation, clientId,
-                    share => EnsureNasConnectedWithPromptAsync(share, activeAdminKey is not null, popup.Cancellation, popup.SetStatus, "Installation/Download"), popup.SetStatus, popup.SetOpeningWait);
+                    share => EnsureNasConnectedWithPromptAsync(share, requireWrite: false, popup.Cancellation, popup.SetStatus, "Installation/Download"), popup.SetStatus, popup.SetOpeningWait);
                 extension = Path.GetExtension(fileName).ToLowerInvariant();
                 if (extension is not (".zip" or ".exe"))
                     throw new InvalidDataException("Der Server hat keinen gültigen ZIP-/EXE-Dateityp übermittelt.");
@@ -1564,7 +1564,7 @@ public partial class MainWindow : Window
                 downloadClient, package, temporaryPath,
                 (received, total) => popup.Update(received, total, showDownloadSpeed: true),
                 popup.Cancellation, clientId,
-                    share => EnsureNasConnectedWithPromptAsync(share, activeAdminKey is not null, popup.Cancellation, popup.SetStatus, "Paket-Download"), popup.SetStatus, popup.SetOpeningWait);
+                    share => EnsureNasConnectedWithPromptAsync(share, requireWrite: false, popup.Cancellation, popup.SetStatus, "Paket-Download"), popup.SetStatus, popup.SetOpeningWait);
             popup.Cancellation.ThrowIfCancellationRequested();
             File.Move(temporaryPath, outputPath, true);
             completed = true;

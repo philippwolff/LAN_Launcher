@@ -7,11 +7,11 @@ public partial class NasCredentialsWindow : Window
     public string Password => NasPassword.Password;
     public bool SaveInWindows => Remember.IsChecked == true;
 
-    public NasCredentialsWindow(string share, bool admin)
+    public NasCredentialsWindow(string share)
     {
         InitializeComponent();
         Explanation.Text = "Die Verbindung zu " + share + " benötigt das Passwort für " +
-            (admin ? "launcher_admin" : "launcher_reader") + ".";
+            NasShareConnection.AccountName + " (für Download und Upload).";
         NasPassword.Focus();
     }
 

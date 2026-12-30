@@ -4,7 +4,7 @@ using System.Text;
 
 namespace LanLauncher.Client;
 
-/// <summary>Stores separate NAS credentials for reader/admin in Windows Credential Manager.</summary>
+/// <summary>Stores one shared NAS credential per SMB share in Windows Credential Manager.</summary>
 internal static class NasCredentialStore
 {
     private const int Generic = 1;
@@ -38,12 +38,12 @@ internal static class NasCredentialStore
     [DllImport("advapi32.dll", EntryPoint = "CredFree")]
     private static extern void CredFree(IntPtr credential);
 
-    private static string Target(string share, bool admin) =>
-        "LANLauncher:" + NasShareConnection.ShareRoot(share) + ":" + (admin ? "launcher_admin" : "launcher_reader");
+    internal static string Target(string share) =>
+        "LANLauncher:" + NasShareConnection.ShareRoot(share) + ":" + NasShareConnection.AccountName;
 
-    internal static string? Read(string share, bool admin)
+    internal static string? Read(string share)
     {
-        if (!CredRead(Target(share, admin), Generic, 0, out var pointer)) return null;
+        if (!CredRead(Target(share), Generic, 0, out var pointer)) return null;
         try
         {
             var credential = Marshal.PtrToStructure<Credential>(pointer);
@@ -53,7 +53,7 @@ internal static class NasCredentialStore
         finally { CredFree(pointer); }
     }
 
-    internal static void Save(string share, bool admin, string password)
+    internal static void Save(string share, string password)
     {
         var bytes = Encoding.Unicode.GetBytes(password);
         var blob = Marshal.AllocCoTaskMem(bytes.Length);
@@ -62,8 +62,8 @@ internal static class NasCredentialStore
             Marshal.Copy(bytes, 0, blob, bytes.Length);
             var credential = new Credential
             {
-                Type = Generic, TargetName = Target(share, admin),
-                UserName = admin ? "launcher_admin" : "launcher_reader",
+                Type = Generic, TargetName = Target(share),
+                UserName = NasShareConnection.AccountName,
                 CredentialBlob = blob, CredentialBlobSize = bytes.Length,
                 Persist = LocalMachine
             };

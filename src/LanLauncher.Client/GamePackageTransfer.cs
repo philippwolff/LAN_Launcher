@@ -105,7 +105,7 @@ internal static class GamePackageTransfer
     private static async Task<(FileStream Stream, long Length)> OpenNasAsync(string source, string share,
         CancellationToken token, Action<string>? status, Action<bool>? openingWaitChanged)
     {
-        using var preparation = await NasPreparation.AcquireAsync(share, admin: false, "Paket öffnen", token, status);
+        using var preparation = await NasPreparation.AcquireAsync(share, requireWrite: false, "Paket öffnen", token, status);
         try
         {
             return await preparation.RunOpeningAsync(() =>

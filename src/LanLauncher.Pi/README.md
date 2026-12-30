@@ -2,7 +2,9 @@
 
 Der Python-Server verwaltet Katalog, Spielerdaten und die Weboberfläche. Die
 Windows-Clients lesen und schreiben Pakete direkt über SMB. Der Windows-Server
-behält seinen bisherigen HTTP-Transport.
+behält seinen bisherigen HTTP-Transport. Windows-Clients nutzen für beide
+Richtungen das gemeinsame NAS-Konto `launcher_admin`; Details zur
+[Anmeldung und Migration](../../docs/raspberry-pi-nas.md#ein-gemeinsames-nas-konto-im-windows-client).
 
 ## Bestehende Ubuntu-Installation aktualisieren
 

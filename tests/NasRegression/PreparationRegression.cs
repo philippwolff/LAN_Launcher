@@ -14,6 +14,45 @@ static class PreparationRegression
     {
         var host = "nas-preparation-tests-" + Guid.NewGuid().ToString("N");
         var share = @"\\" + host + @"\Daten";
+        // A saved pre-update writable credential can be used without creating a second entry.
+        check(NasCredentialStore.Target(share) == "LANLauncher:" + share + ":launcher_admin" &&
+              NasCredentialStore.Target(share + @"\Library") == NasCredentialStore.Target(share),
+            "One Windows credential per share preserves existing launcher_admin key");
+        foreach (var requireWrite in new[] { false, true })
+        {
+            var probes = 0;
+            check(!NasShareConnection.VerifyAndProbeConnection(share, null, requireWrite, () => { probes++; return true; }) &&
+                  probes == 0, "Disconnected share requires authentication before file access");
+            try
+            {
+                NasShareConnection.VerifyAndProbeConnection(share, @"NAS\launcher_reader", requireWrite,
+                    () => { probes++; return true; });
+                throw new Exception("Legacy reader session was accepted");
+            }
+            catch (IOException conflict)
+            {
+                check(probes == 0 && conflict.Message.Contains("net use") &&
+                    conflict.Message.Contains(NasShareConnection.AccountName),
+                    "Legacy reader session rejected without touching files or disconnecting Windows");
+            }
+            check(NasShareConnection.VerifyAndProbeConnection(share, @"NAS\LAUNCHER_ADMIN", requireWrite,
+                      () => { probes++; return true; }) && probes == 1,
+                "Same shared account accepted for read and write operations");
+            try
+            {
+                NasShareConnection.VerifyAndProbeConnection(share, NasShareConnection.AccountName, requireWrite, () => false);
+                throw new Exception("Missing filesystem permission was accepted");
+            }
+            catch (UnauthorizedAccessException error)
+            {
+                check(error.Message.Contains(requireWrite ? "Schreibzugriff" : "Lesezugriff"),
+                    "Correct account must also have the required filesystem permissions");
+            }
+            var help = SmbAccessHelp.Explain(new UnauthorizedAccessException("Test"), share, requireWrite);
+            check(help.Contains("/user:" + NasShareConnection.AccountName) &&
+                  !help.Contains("/user:launcher_reader"), "Read and write error help uses the same NAS login");
+        }
+
         var messages = new ConcurrentQueue<string>();
         using (var preparation = await NasPreparation.AcquireAsync(share, false, "Reader test", default, messages.Enqueue))
         {
@@ -29,24 +68,25 @@ static class PreparationRegression
                 return true;
             }, default);
             check(messages.Any(m => m.Contains("wird wiederverwendet")) &&
-                !messages.Any(m => m.Contains("SMB-Verbindungsaufbau:") || m.Contains("CredRead") || m.Contains("Admin-Schreibprüfung")),
-                "Working reader access performs no reconnect, credential read or admin write probe");
+                messages.Any(m => m.Contains(NasShareConnection.AccountName)) &&
+                !messages.Any(m => m.Contains("SMB-Verbindungsaufbau:") || m.Contains("CredRead") || m.Contains("Schreibprüfung")),
+                "Working read access performs no reconnect, credential read or write probe");
             check(messages.All(m => !m.Contains("password-that-must-not-be-used")), "Preparation diagnostics never include supplied passwords");
         }
         messages.Clear();
         using (var preparation = await NasPreparation.AcquireAsync(share, true, "Admin test", default, messages.Enqueue))
         {
             check(await preparation.RunAsync("Admin-Zugriff", () =>
-                NasShareConnection.HasRequiredAccess(directory, true, preparation), default), "Admin permission probe remains enabled");
+                NasShareConnection.HasRequiredAccess(directory, true, preparation), default), "Upload permission probe remains enabled");
             check(messages.Any(m => m.Contains("launcher_admin")) && messages.Any(m => m.Contains("Testdatei anlegen")) &&
                 !Directory.EnumerateFiles(Path.Combine(directory, "Games"), ".lanlauncher-write-test-*").Any(),
-                "Admin diagnostics identify write probe and cleanup with distinct role");
+                "Upload diagnostics identify the same NAS account and write probe with cleanup");
         }
 
         // A successful operation does not release the preparation while the login workflow/dialog still owns it.
         var first = await NasPreparation.AcquireAsync(share, false, "First", default);
         var second = NasPreparation.AcquireAsync(@"\\" + host.ToUpperInvariant() + @".\OtherShare", true, "Second", default);
-        check(!second.IsCompleted, "Same-host preparations serialize across case, shares and reader/admin roles");
+        check(!second.IsCompleted, "Same-host preparations serialize across case, shares and operation types");
         using (var independent = await NasPreparation.AcquireAsync(@"\\independent-" + host + @"\Daten", false, "Other host", default,
             waitTimeout: TimeSpan.FromMilliseconds(100)))
             check(true, "Different NAS host is not blocked by the preparation gate");
@@ -93,8 +133,8 @@ static class PreparationRegression
                 else
                 {
                     var error = await ThrowsAsync<TimeoutException>(() => operation);
-                    check(error.Message.Contains("MoveNext simuliert blockiert") && error.Message.Contains("launcher_reader"),
-                        "Timeout identifies exact pending worker operation and NAS role");
+                    check(error.Message.Contains("MoveNext simuliert blockiert") && error.Message.Contains(NasShareConnection.AccountName),
+                        "Timeout identifies exact pending worker operation and shared NAS account");
                 }
                 preparation.Dispose(); // The user has closed the timed-out/cancelled workflow.
                 var blocked = await ThrowsAsync<TimeoutException>(() => NasPreparation.AcquireAsync(

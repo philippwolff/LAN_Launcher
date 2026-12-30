@@ -4,7 +4,7 @@ using LanLauncher.Client.Logging;
 
 namespace LanLauncher.Client;
 
-/// <summary>Serializes preparation across shares and roles on the same SMB host.</summary>
+/// <summary>Serializes preparation across shares and operations on the same SMB host.</summary>
 internal sealed class NasPreparation : IDisposable
 {
     private sealed class HostState
@@ -25,11 +25,11 @@ internal sealed class NasPreparation : IDisposable
     private int owners = 1;
     private int disposed;
 
-    private NasPreparation(HostState host, string share, bool admin, string origin, Action<string>? status)
+    private NasPreparation(HostState host, string share, bool requireWrite, string origin, Action<string>? status)
     {
         this.host = host;
         this.status = status;
-        identity = $"NAS[{Guid.NewGuid().ToString("N")[..8]}] {origin}, {(admin ? "launcher_admin" : "launcher_reader")}, {share}";
+        identity = $"NAS[{Guid.NewGuid().ToString("N")[..8]}] {origin}, {NasShareConnection.AccountName}, {(requireWrite ? "Schreibzugriff" : "Lesezugriff")}, {share}";
     }
 
     internal string PendingDescription => $"{identity}: {Volatile.Read(ref phase)} (Auftrag seit {clock.Elapsed.TotalSeconds:0.0} s)";
@@ -48,7 +48,7 @@ internal sealed class NasPreparation : IDisposable
         return parts[0].TrimEnd('.');
     }
 
-    internal static async Task<NasPreparation> AcquireAsync(string share, bool admin, string origin,
+    internal static async Task<NasPreparation> AcquireAsync(string share, bool requireWrite, string origin,
         CancellationToken token, Action<string>? status = null, TimeSpan? waitTimeout = null)
     {
         token.ThrowIfCancellationRequested();
@@ -69,13 +69,13 @@ internal sealed class NasPreparation : IDisposable
             state.Gate.Release();
             token.ThrowIfCancellationRequested();
         }
-        var preparation = new NasPreparation(state, share, admin, origin, status);
+        var preparation = new NasPreparation(state, share, requireWrite, origin, status);
         Volatile.Write(ref state.Current, preparation);
         try
         {
             Trace.WriteLine(preparation.identity + ": Startkontext: " + preparation.callerContext);
             ClientLog.Write(LogSeverity.INFO, "NAS", preparation.identity + ": Startkontext: " + preparation.callerContext);
-            preparation.Report("Host-Sperre übernommen; vorhandene Sitzung wird zuerst über tatsächlichen Zugriff geprüft");
+            preparation.Report("Host-Sperre übernommen; vorhandene Sitzung wird zuerst auf gemeinsames NAS-Konto und tatsächlichen Zugriff geprüft");
             return preparation;
         }
         catch { preparation.Dispose(); throw; }

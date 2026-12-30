@@ -17,7 +17,7 @@ internal static class SmbAccessHelp
             return error.Message;
 
         var root = ShareRoot(share);
-        var account = write ? "launcher_admin" : "launcher_reader";
+        var account = NasShareConnection.AccountName;
         var action = write ? "Schreibzugriff" : "Lesezugriff";
         var message = new StringBuilder();
         message.Append("NAS-").Append(action).Append(" fehlgeschlagen: ").Append(error.Message);
@@ -38,7 +38,7 @@ internal static class SmbAccessHelp
         message.Append("\n\nBei einem Berechtigungsproblem: Launcher und Explorer-Fenster mit NAS-Dateien schließen,");
         message.Append(" anschließend nur die betroffene Freigabe trennen:");
         message.Append("\nnet use ").Append(root).Append(" /delete");
-        message.Append("\n\nDanach mit dem passenden NAS-Konto verbinden:");
+        message.Append("\n\nDanach mit dem gemeinsamen NAS-Konto verbinden (Download und Upload):");
         message.Append("\nnet use ").Append(root).Append(" /user:").Append(account).Append(" *");
         message.Append("\n\nWindows erlaubt normalerweise keine parallelen NAS-Anmeldungen");
         message.Append(" mit verschiedenen Konten am selben Server. Andere bestehende Verbindungen");
