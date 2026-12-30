@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/LanLauncher.Client/UploadJob.cs" Link="UploadJob.cs" />
     <Compile Include="../../src/LanLauncher.Client/SmbFileOpening.cs" Link="SmbFileOpening.cs" />
     <Compile Include="../../src/LanLauncher.Client/Logging/*.cs" Link="Logging/%(Filename)%(Extension)" />
     <Compile Include="../../src/LanLauncher.Client/NasPackageFile.cs" Link="NasPackageFile.cs" />

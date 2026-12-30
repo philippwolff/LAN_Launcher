@@ -110,6 +110,7 @@ internal static class Program
                 Console.WriteLine("PASS: " + (dark ? "Dark" : "Light") + " settings: live entries, level filters, usable log area, theme contrast, screenshot.");
                 window.Close();
                 VerifyOpeningWindow(dark, output);
+                VerifyParallelUploadWindows(dark);
                 VerifyInstallerWindow(dark, output);
                 VerifyModDialog(dark, output);
                 VerifyLibrary(dark, output);
@@ -192,6 +193,38 @@ internal static class Program
             result?.Dispose();
             window.CloseAfterTransfer();
         }
+    }
+
+    private static void VerifyParallelUploadWindows(bool dark)
+    {
+        var a = new TransferProgressWindow("Upload: Spiel A") { ShowActivated = false, Left = -20000, Top = -20000 };
+        var b = new TransferProgressWindow("Upload: Mod B") { ShowActivated = false, Left = -20000, Top = -20000 };
+        try
+        {
+            a.Show();
+            b.Show();
+            ThemeManager.Apply(dark);
+            a.Update(50, 100);
+            b.Update(75, 100);
+            if (((ProgressBar)a.FindName("TransferBar")).Value != 50 ||
+                ((ProgressBar)b.FindName("TransferBar")).Value != 75)
+                throw new Exception("Upload progress windows share state");
+            a.CancelTransfer();
+            if (!a.Cancellation.IsCancellationRequested || b.Cancellation.IsCancellationRequested)
+                throw new Exception("Cancel affected another upload");
+            b.BeginUploadRegistration();
+            b.CancelTransfer();
+            if (b.Cancellation.IsCancellationRequested || ((Button)b.FindName("CancelButton")).IsEnabled)
+                throw new Exception("Registration is incorrectly cancelable");
+            a.ShowUploadResult("Abgebrochen", false);
+            b.ShowUploadResult("Mod hochgeladen", true);
+            if (((TextBlock)a.FindName("TransferDetails")).Text != "Abgebrochen" ||
+                ((TextBlock)b.FindName("TransferDetails")).Text != "Mod hochgeladen" ||
+                !((Button)b.FindName("CancelButton")).IsEnabled)
+                throw new Exception("Missing separate upload result");
+            Console.WriteLine("PASS: Parallel upload progress, independent cancellation and result windows");
+        }
+        finally { a.CloseAfterTransfer(); b.CloseAfterTransfer(); }
     }
 
     private static void VerifyKeyWindow(bool dark, string output)

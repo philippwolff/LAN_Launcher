@@ -97,6 +97,12 @@ public partial class MainWindow : Window
     private readonly System.Collections.Generic.HashSet<TransferProgressWindow> activeTransfers = new();
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
+        if (activeTransfers.Any(transfer => transfer.IsRegisteringUpload))
+        {
+            StatusText.Text = "Bitte warten, bis die laufende Upload-Registrierung abgeschlossen ist.";
+            e.Cancel = true;
+            return;
+        }
         if (activeTransfers.Count > 0)
         {
             var answer = MessageBox.Show(
@@ -1030,13 +1036,14 @@ public partial class MainWindow : Window
         {
             using var request = AdminRequest(HttpMethod.Post, "/api/admin/import");
             request.Content = JsonContent.Create(new { fileName = file, name = GameNameBox.Text, version = GameVersionBox.Text, description = "" });
+            var importTags = pendingTags;
+            pendingTags = new([], []);
             using var response = await http.SendAsync(request);
             StatusText.Text = response.IsSuccessStatusCode ? "Spiel importiert." : "Import fehlgeschlagen: " + await response.Content.ReadAsStringAsync();
             if (response.IsSuccessStatusCode)
             {
                 var imported = await response.Content.ReadFromJsonAsync<GameInfo>();
-                if (imported is not null) await SaveTagsAsync(imported.Id, pendingTags);
-                pendingTags = new([], []);
+                if (imported is not null) await SaveTagsAsync(imported.Id, importTags);
                 await RefreshAsync();
             }
         }
@@ -1059,23 +1066,24 @@ public partial class MainWindow : Window
     {
         using var logOperation = ClientLog.BeginOperation("Upload");
         using var logSecret = LogPrivacy.Protect(activeAdminKey);
-        if (server is null) { StatusText.Text = "Zuerst verbinden."; return; }
-        try
+        if (server is null || connecting) { StatusText.Text = "Zuerst verbinden."; return; }
+        if (string.IsNullOrWhiteSpace(activeAdminKey))
+        { StatusText.Text = "Upload benötigt einen Admin-Schlüssel."; return; }
+        if (string.IsNullOrWhiteSpace(GameNameBox.Text) || string.IsNullOrWhiteSpace(GameVersionBox.Text))
+        { StatusText.Text = "Bitte Spielname und Version eingeben."; return; }
+        // Capture the connection and the whole form before the first asynchronous operation.
+        var uploadServer = server;
+        var uploadKey = activeAdminKey;
+        var name = GameNameBox.Text;
+        var version = GameVersionBox.Text;
+        var tags = pendingTags;
+        HttpRequestMessage Request(HttpMethod method, string path)
         {
-            using var checkRequest = AdminRequest(HttpMethod.Get, "/api/admin/check");
-            using var checkResponse = await http.SendAsync(checkRequest);
-            if (!checkResponse.IsSuccessStatusCode)
-            {
-                StatusText.Text = "Upload abgelehnt: Admin-Schlüssel fehlt oder ist ungültig (HTTP " + (int)checkResponse.StatusCode + ").";
-                return;
-            }
-            if (string.IsNullOrWhiteSpace(GameNameBox.Text) || string.IsNullOrWhiteSpace(GameVersionBox.Text))
-            {
-                StatusText.Text = "Bitte Spielname und Version eingeben.";
-                return;
-            }
+            var request = new HttpRequestMessage(method, uploadServer + path);
+            request.Headers.Add("X-Admin-Key", uploadKey);
+            return request;
         }
-        catch (Exception ex) { StatusText.Text = "Admin-Prüfung fehlgeschlagen: " + ex.Message; return; }
+
         ModConfiguration? modConfiguration = null;
         if (UploadAsModBox.IsChecked == true)
         {
@@ -1093,151 +1101,145 @@ public partial class MainWindow : Window
         }
         var dialog = new OpenFileDialog { Filter = "Spielepakete (*.zip;*.exe)|*.zip;*.exe" };
         if (dialog.ShowDialog() != true) return;
-        var popup = new TransferProgressWindow("Upload: " + Path.GetFileName(dialog.FileName)) { Owner = this };
+        var job = new UploadJob(dialog.FileName, name, version, tags, modConfiguration);
+        // Tags belong to this upload now, not to whichever upload finishes next.
+        pendingTags = new([], []);
+        var popup = new TransferProgressWindow("Upload: " + job.Title + " – " + Path.GetFileName(job.FilePath))
+        {
+            Owner = this, Title = "Upload: " + job.Title, ShowActivated = false,
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        // Leave the form available and offset new windows so their titles remain distinguishable.
+        var work = SystemParameters.WorkArea;
+        var offset = (activeTransfers.Count % 6) * 28;
+        popup.Left = Math.Max(work.Left, Math.Min(work.Right - popup.Width, Left + ActualWidth - popup.Width - 16 - offset));
+        popup.Top = Math.Max(work.Top, Math.Min(work.Bottom - popup.Height, Top + 32 + offset));
         activeTransfers.Add(popup);
         popup.Show();
+        var outcome = "";
+        var succeeded = false;
         try
         {
+            using var checkRequest = Request(HttpMethod.Get, "/api/admin/check");
+            using var checkResponse = await http.SendAsync(checkRequest, popup.Cancellation);
+            if (!checkResponse.IsSuccessStatusCode)
+                throw new InvalidOperationException("Admin-Schlüssel fehlt oder ist ungültig (HTTP " + (int)checkResponse.StatusCode + ").");
+
             using var capabilityClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            var capabilities = await ServerTransferResolver.DetectAsync(capabilityClient, server!, popup.Cancellation);
+            var capabilities = await ServerTransferResolver.DetectAsync(capabilityClient, uploadServer, popup.Cancellation);
             if (capabilities.DownloadMode == "smb")
             {
                 await using var lease = capabilities.TransferLeases
-                    ? await NasTransferLease.StartAsync(capabilityClient, server!, clientId, capabilities.SmbShare!, popup.Cancellation)
+                    ? await NasTransferLease.StartAsync(capabilityClient, uploadServer, clientId, capabilities.SmbShare!, popup.Cancellation)
                     : null;
-                await EnsureNasConnectedWithPromptAsync(capabilities.SmbShare!, requireWrite: true, popup.Cancellation, popup.SetStatus, "Upload");
-                popup.Cancellation.ThrowIfCancellationRequested();
-                var gameId = Guid.NewGuid().ToString("N");
-                var isMod = modConfiguration is not null;
-                // Keep a recognizable package name, with a short unique suffix to avoid collisions.
-                var displayName = GameNameBox.Text.Trim();
-                var safeName = new string(displayName.Select(ch =>
-                    char.IsLetterOrDigit(ch) || ch is '-' or '_' or ' ' ? ch : '_').ToArray())
-                    .Trim(' ', '.', '_');
-                if (safeName.Length == 0) safeName = "Spiel";
-                if (safeName.Length > 70) safeName = safeName[..70].TrimEnd();
-                var safeVersion = new string(GameVersionBox.Text.Trim().Select(ch =>
-                    char.IsLetterOrDigit(ch) || ch is '-' or '_' or '.' ? ch : '_').ToArray());
-                if (safeVersion.Length > 24) safeVersion = safeVersion[..24];
-                var relativePath = (isMod ? "Mods/" : "Games/") +
-                    safeName + "_v" + safeVersion + "_" + gameId[..8] +
-                    Path.GetExtension(dialog.FileName).ToLowerInvariant();
-                var target = ServerTransferResolver.ResolveSmbPackagePath(capabilities, relativePath);
-                var tempTarget = target + ".uploading-" + Guid.NewGuid().ToString("N");
-                var registered = false;
-                var createdTemp = false;
-                var moved = false;
+                await EnsureNasConnectedWithPromptAsync(capabilities.SmbShare!, requireWrite: true, popup.Cancellation, popup.SetStatus, "Upload: " + job.Title);
+                var target = ServerTransferResolver.ResolveSmbPackagePath(capabilities, job.RelativePath);
                 try
                 {
-                    // Files go directly from the admin PC to the NAS, never through the Pi.
-                    try
-                    {
-                    await using (var source = new FileStream(dialog.FileName, FileMode.Open,
-                        FileAccess.Read, FileShare.Read, 128 * 1024, useAsync: true))
-                    await using (var destination = new FileStream(tempTarget, FileMode.CreateNew,
-                        FileAccess.Write, FileShare.None, 128 * 1024, useAsync: true))
-                    {
-                        createdTemp = true;
-                        var buffer = new byte[128 * 1024];
-                        long sent = 0;
-                        int read;
-                        while ((read = await source.ReadAsync(buffer, popup.Cancellation)) != 0)
-                        {
-                            await destination.WriteAsync(buffer.AsMemory(0, read), popup.Cancellation);
-                            sent += read;
-                            popup.Update(sent, source.Length);
-                        }
-                        await destination.FlushAsync(popup.Cancellation);
-                    }
+                    await job.CopyToNasAsync(target, (sent, total) => popup.Update(sent, total), popup.Cancellation);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    throw new IOException(SmbAccessHelp.Explain(ex, capabilities.SmbShare, write: true), ex);
+                }
+
+                // Before registration an abort can safely remove this job's package.
+                // Once the request has been sent, a lost response does not imply failure;
+                // never delete a package which the server might already have registered.
+                if (popup.Cancellation.IsCancellationRequested)
+                {
+                    await Task.Run(() => File.Delete(target));
                     popup.Cancellation.ThrowIfCancellationRequested();
-                    File.Move(tempTarget, target);
-                    moved = true;
-                    }
-                    catch (UnauthorizedAccessException ex)
-                    {
-                        throw new IOException(SmbAccessHelp.Explain(ex, capabilities.SmbShare, write: true), ex);
-                    }
-                    catch (IOException ex)
-                    {
-                        throw new IOException(SmbAccessHelp.Explain(ex, capabilities.SmbShare, write: true), ex);
-                    }
-                    using var register = AdminRequest(HttpMethod.Post, "/api/admin/games/register");
-                    register.Content = JsonContent.Create(new {
-                        id = gameId, name = GameNameBox.Text, version = GameVersionBox.Text,
-                        description = "", relativePath
-                    });
-                    using var result = await http.SendAsync(register, popup.Cancellation);
-                    if (!result.IsSuccessStatusCode)
-                        throw new InvalidOperationException("NAS-Datei übertragen, Registrierung fehlgeschlagen (HTTP " +
-                            (int)result.StatusCode + "): " + await result.Content.ReadAsStringAsync());
-                    registered = true;
-                    await SaveTagsAsync(gameId, pendingTags);
-                    if (modConfiguration is not null)
-                    {
-                        using var modRequest = AdminRequest(HttpMethod.Put,
-                            "/api/admin/games/" + Uri.EscapeDataString(gameId) + "/mod");
-                        modRequest.Content = JsonContent.Create(modConfiguration);
-                        using var modResponse = await http.SendAsync(modRequest);
-                        if (!modResponse.IsSuccessStatusCode)
-                            throw new InvalidOperationException("Mod hochgeladen, aber Zuordnung fehlgeschlagen: " +
-                                await modResponse.Content.ReadAsStringAsync());
-                    }
-                    pendingTags = new([], []);
-                    popup.Finishing();
-                    StatusText.Text = isMod ? "Mod direkt auf NAS hochgeladen." : "Spiel direkt auf NAS hochgeladen.";
-                    await RefreshAsync();
                 }
-                finally
+                popup.BeginUploadRegistration();
+                using var register = Request(HttpMethod.Post, "/api/admin/games/register");
+                register.Content = JsonContent.Create(job.Registration);
+                HttpResponseMessage registrationResult;
+                try { registrationResult = await http.SendAsync(register); }
+                catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException)
                 {
-                    if (createdTemp && !moved && File.Exists(tempTarget)) File.Delete(tempTarget);
-                    // If registration failed, remove the unregistered final package.
-                    if (moved && !registered && File.Exists(target)) File.Delete(target);
+                    throw new IOException("NAS-Datei übertragen, Registrierung unbestätigt. Bitte Katalog und NAS-Datei prüfen: " +
+                        job.RelativePath, ex);
                 }
-                return;
+                using var result = registrationResult;
+                if (!result.IsSuccessStatusCode)
+                {
+                    var detail = await result.Content.ReadAsStringAsync();
+                    // A client rejection (except an ID conflict) definitely did not register the package.
+                    if ((int)result.StatusCode is 400 or 401 or 403 or 404 or 426)
+                        await Task.Run(() => File.Delete(target));
+                    throw new InvalidOperationException("NAS-Datei übertragen, Registrierung fehlgeschlagen (HTTP " +
+                        (int)result.StatusCode + "): " + detail);
+                }
+                await SaveUploadMetadataAsync(job, job.Id, Request);
+                outcome = (job.IsMod ? "Mod" : "Spiel") + " direkt auf NAS hochgeladen.";
             }
-            using var request = AdminRequest(HttpMethod.Post, "/api/admin/upload");
-            using var multipart = new MultipartFormDataContent();
-            using var file = File.OpenRead(dialog.FileName);
-            using var stream = new ProgressStreamContent(file,
-                (sent, total) => Dispatcher.InvokeAsync(() =>
-                    { if (total > 0 && sent >= total) popup.Finishing(); else popup.Update(sent, total); }), popup.Cancellation);
-            stream.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-            multipart.Add(stream, "file", Path.GetFileName(dialog.FileName));
-            multipart.Add(new StringContent(GameNameBox.Text), "name");
-            multipart.Add(new StringContent(GameVersionBox.Text), "version");
-            request.Content = multipart;
-            using var uploadClient = new HttpClient { Timeout = TimeSpan.FromHours(2) };
-            StatusText.Text = "Upload läuft …";
-            using var response = await uploadClient.SendAsync(request, popup.Cancellation);
-            popup.Finishing();
-            StatusText.Text = response.IsSuccessStatusCode ? "Spiel hochgeladen." : "Upload fehlgeschlagen (HTTP " + (int)response.StatusCode + "): " + await response.Content.ReadAsStringAsync();
-            if (response.IsSuccessStatusCode)
+            else
             {
+                // Preserve the existing Windows/HTTP server fallback.
+                using var request = Request(HttpMethod.Post, "/api/admin/upload");
+                using var multipart = new MultipartFormDataContent();
+                using var file = File.OpenRead(job.FilePath);
+                using var stream = new ProgressStreamContent(file,
+                    (sent, total) => popup.Update(sent, total), popup.Cancellation);
+                stream.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+                multipart.Add(stream, "file", Path.GetFileName(job.FilePath));
+                multipart.Add(new StringContent(job.Name), "name");
+                multipart.Add(new StringContent(job.Version), "version");
+                request.Content = multipart;
+                using var uploadClient = new HttpClient { Timeout = TimeSpan.FromHours(2) };
+                using var response = await uploadClient.SendAsync(request, popup.Cancellation);
+                if (!response.IsSuccessStatusCode)
+                    throw new InvalidOperationException("HTTP " + (int)response.StatusCode + ": " + await response.Content.ReadAsStringAsync());
+                popup.BeginUploadRegistration();
                 var uploaded = await response.Content.ReadFromJsonAsync<GameInfo>();
-                if (uploaded is not null)
-                {
-                    await SaveTagsAsync(uploaded.Id, pendingTags);
-                    if (modConfiguration is not null)
-                    {
-                        using var modRequest = AdminRequest(HttpMethod.Put,
-                            "/api/admin/games/" + Uri.EscapeDataString(uploaded.Id) + "/mod");
-                        modRequest.Content = JsonContent.Create(modConfiguration);
-                        using var modResponse = await http.SendAsync(modRequest);
-                        if (!modResponse.IsSuccessStatusCode)
-                        {
-                            StatusText.Text = "Paket hochgeladen, aber Mod-Zuordnung fehlgeschlagen: " +
-                                await modResponse.Content.ReadAsStringAsync();
-                        }
-                        else StatusText.Text = "Mod hochgeladen und Hauptspiel zugeordnet.";
-                    }
-                }
-                pendingTags = new([], []);
-                await RefreshAsync();
+                if (uploaded is null) throw new InvalidOperationException("Server hat keine Spiel-ID zurückgegeben.");
+                await SaveUploadMetadataAsync(job, uploaded.Id, Request);
+                outcome = job.IsMod ? "Mod hochgeladen und Hauptspiel zugeordnet." : "Spiel hochgeladen.";
             }
+            succeeded = true;
+            await RefreshAsync();
+            // If another refresh was already running, the next timer tick must fetch the new catalog.
+            nextLibraryRefresh = 0;
         }
-        catch (OperationCanceledException) { ClientLog.Write(LogSeverity.WARN, "Upload", "Upload abgebrochen."); StatusText.Text = "Upload abgebrochen."; }
-        catch (Exception ex) { ClientLog.Write(LogSeverity.ERROR, "Upload", "Upload fehlgeschlagen.", ex); StatusText.Text = "Upload fehlgeschlagen: " + ex.Message; }
-        finally { activeTransfers.Remove(popup); popup.CloseAfterTransfer(); }
+        catch (OperationCanceledException) when (popup.Cancellation.IsCancellationRequested)
+        {
+            outcome = "Upload abgebrochen.";
+            ClientLog.Write(LogSeverity.WARN, "Upload", job.Title + ": " + outcome);
+        }
+        catch (Exception ex)
+        {
+            outcome = "Upload fehlgeschlagen: " + ex.Message;
+            ClientLog.Write(LogSeverity.ERROR, "Upload", job.Title + ": " + outcome, ex);
+        }
+        finally
+        {
+            activeTransfers.Remove(popup);
+            StatusText.Text = job.Title + ": " + outcome;
+            // Keep the result visible for this specific job; it can be dismissed independently.
+            popup.ShowUploadResult(outcome, succeeded);
+        }
+    }
+
+    private async Task SaveUploadMetadataAsync(UploadJob job, string gameId,
+        Func<HttpMethod, string, HttpRequestMessage> requestFactory)
+    {
+        var path = "/api/admin/games/" + Uri.EscapeDataString(gameId);
+        if (job.Mod is { } mod)
+        {
+            using var modRequest = requestFactory(HttpMethod.Put, path + "/mod");
+            modRequest.Content = JsonContent.Create(mod);
+            using var modResponse = await http.SendAsync(modRequest);
+            if (!modResponse.IsSuccessStatusCode)
+                throw new InvalidOperationException("Paket registriert, aber Mod-Zuordnung fehlgeschlagen: " +
+                    await modResponse.Content.ReadAsStringAsync());
+        }
+        using var tagsRequest = requestFactory(HttpMethod.Put, path + "/tags");
+        tagsRequest.Content = JsonContent.Create(job.Tags);
+        using var tagsResponse = await http.SendAsync(tagsRequest);
+        if (!tagsResponse.IsSuccessStatusCode)
+            throw new InvalidOperationException("Paket registriert, aber Tags konnten nicht gespeichert werden (HTTP " +
+                (int)tagsResponse.StatusCode + ").");
     }
 
     private async void DeleteGame_Click(object sender, RoutedEventArgs e)

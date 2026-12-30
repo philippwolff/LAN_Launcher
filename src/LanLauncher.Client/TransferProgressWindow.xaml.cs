@@ -8,6 +8,7 @@ public partial class TransferProgressWindow : Window
     private readonly CancellationTokenSource cancellation = new();
     private bool allowClose;
     private bool finishing;
+    private bool registeringUpload;
     private readonly System.Diagnostics.Stopwatch speedClock = System.Diagnostics.Stopwatch.StartNew();
     private long lastSampleBytes;
     private double lastSampleSeconds;
@@ -18,6 +19,7 @@ public partial class TransferProgressWindow : Window
     private bool transferStarted;
     private readonly string? operationId = ClientLog.OperationId;
     public CancellationToken Cancellation => cancellation.Token;
+    internal bool IsRegisteringUpload => registeringUpload;
     public TransferProgressWindow(string title)
     {
         InitializeComponent();
@@ -118,16 +120,42 @@ public partial class TransferProgressWindow : Window
             : remaining.TotalHours >= 1 ? remaining.ToString(@"h\:mm\:ss") : remaining.ToString(@"mm\:ss");
     }
     public void Finishing() { finishing = true; TransferBar.IsIndeterminate = true; TransferDetails.Text = "100 % übertragen – warte auf Bestätigung des Servers (bei großen ZIPs kann das dauern) …"; }
+    public void BeginUploadRegistration()
+    {
+        registeringUpload = true;
+        finishing = true;
+        CancelButton.IsEnabled = false;
+        TransferBar.IsIndeterminate = true;
+        TransferDetails.Text = "100 % übertragen – Spiel wird registriert und Metadaten werden gespeichert …";
+    }
+
+    public void ShowUploadResult(string message, bool succeeded)
+    {
+        registeringUpload = false;
+        finishing = true;
+        allowClose = true;
+        TransferBar.IsIndeterminate = false;
+        if (succeeded) TransferBar.Value = 100;
+        TransferDetails.Text = message;
+        ContinueWaitingButton.Visibility = Visibility.Collapsed;
+        CancelButton.Content = "Schließen";
+        CancelButton.IsEnabled = true;
+    }
+
     public void CloseAfterTransfer() { allowClose = true; Close(); }
     public void CancelTransfer()
     {
+        if (registeringUpload || allowClose) return;
         if (!cancellation.IsCancellationRequested) cancellation.Cancel();
         waitingForOpening = false;
         ContinueWaitingButton.Visibility = Visibility.Collapsed;
         CancelButton.IsEnabled = false;
         TransferDetails.Text = "Abbruch läuft …";
     }
-    private void Cancel_Click(object sender, RoutedEventArgs e) => CancelTransfer();
+    private void Cancel_Click(object sender, RoutedEventArgs e)
+    {
+        if (allowClose) Close(); else CancelTransfer();
+    }
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
         if (!allowClose) { e.Cancel = true; CancelTransfer(); }
