@@ -3,7 +3,9 @@ Description=LAN Launcher NAS management request
 
 [Service]
 Type=exec
-User=root
+# System services default to root. Do not set User=root explicitly: on
+# affected systemd releases it drops CAP_SETUID with NoNewPrivileges=true
+# (systemd/systemd#44778). nas_helper also checks that it starts as root.
 ExecStart=/usr/bin/python3 -EsB /opt/lanlauncher-pi/nas_helper.py
 StandardInput=socket
 StandardOutput=socket

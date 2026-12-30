@@ -54,7 +54,7 @@ def log_exception(stage, exc):
 def context(stage):
     try:
         # Fixed allowlist, no environment dump or command arguments.
-        allowed = {"CapEff", "CapBnd", "NoNewPrivs", "Seccomp"}
+        allowed = {"CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb", "NoNewPrivs", "Seccomp"}
         fields = {}
         for line in Path("/proc/self/status").read_text().splitlines():
             key, _, value = line.partition(":")
@@ -96,7 +96,7 @@ def worker_diagnostics(stderr):
         if re.fullmatch(rb"NAS-DIAG (?:request|lock|configuration|reachability|namespace|mount|identity|"
                         rb"access|verify|probe|cleanup|systemctl|apply|rollback|response)"
                         rb" (?:context|exception|frame|command|start|ok|rejected|timeout)"
-                        rb"(?: (?:uid|gid|stdin|stdout|CapEff|CapBnd|NoNewPrivs|Seccomp|type|errno|"
+                        rb"(?: (?:uid|gid|stdin|stdout|CapInh|CapPrm|CapEff|CapBnd|CapAmb|NoNewPrivs|Seccomp|type|errno|"
                         rb"file|line|function|exit|stderr_bytes|mount_errno|categories|seconds)"
                         rb"=[A-Za-z0-9_.,<>/+:-]{1,128}){0,14}", line):
             print(line.decode("ascii"), file=sys.stderr, flush=True)

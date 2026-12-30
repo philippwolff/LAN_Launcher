@@ -164,3 +164,31 @@ socket-aktivierten Dienst. Die vollständige Reproduktion erfordert weiterhin
 einen echten systemd-Host, CIFS und die Test-NAS. Der Python- und
 Socketpair-Test allein ersetzt diese Prüfung nicht. Der Windows-Server und
 der direkte SMB-Transport werden nicht geändert.
+
+
+### Ergebnis des Tests auf dem Ubuntu-Laptop (30.12.2026)
+
+Nach dem Diagnose-Update `bb393ea` waren die direkte Root-Prüfung, der
+vollständige direkte Hilfsdienst-Aufruf, der private Mount und die
+SMB-Berechtigungen erfolgreich. Der socket-aktivierte Worker scheiterte
+nach dem Mount bei `os.setuid(account.pw_uid)` mit `PermissionError: errno=1`.
+Die Capability-Masken zeigten:
+
+- `CapEff=000000000020016f`
+- `CapBnd=00000000002001ef`
+
+Die Differenz `0x80` entspricht ausschließlich CAP_SETUID. Es gibt einen
+passenden [systemd-Fehlerbericht #44778](https://github.com/systemd/systemd/issues/44778):
+Auf betroffenen Versionen fehlt bei explizitem `User=root` zusammen mit
+`NoNewPrivileges=true` CAP_SETUID im effektiven/permitted Set, obwohl die
+Capability zur Bounding Set gehört. Ein Systemdienst läuft ohne
+`User=` standardmäßig als root. Die redundante Angabe wird deshalb aus
+der Helper-Unit entfernt. Die Prüfung auf UID 0 im Helper sowie
+`NoNewPrivileges`, alle bisherigen Capabilities und die
+Adressfamilienbeschränkung bleiben unverändert.
+
+Der Journal-Kontext enthält nun auch CapPrm, CapInh und CapAmb. Die
+Korrektur ist anhand des realen Ubuntu-Befunds begründet; die Bestätigung
+erfolgt durch einen erneuten Test auf dem installierten systemd-Dienst.
+Falls dort ein eigenes Drop-in `User=root` setzt, ist auch dieses gezielt
+zu prüfen (keine Änderung des Benutzerkontos des Webservers).

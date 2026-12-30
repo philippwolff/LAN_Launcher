@@ -176,6 +176,37 @@ class ConfigTests(unittest.TestCase):
 
 
 class WorkerDiagnosticsTests(unittest.TestCase):
+    def test_root_socket_unit_keeps_setuid_with_no_new_privileges(self):
+        # Ubuntu systemd can remove CAP_SETUID from the effective and permitted
+        # sets when an explicit User=root is combined with NoNewPrivileges.
+        # The system service defaults to root; keep the bounding set intact.
+        import configparser
+        unit = Path(helper.__file__).with_name("lanlauncher-nas@.service")
+        config = configparser.ConfigParser(interpolation=None)
+        config.read(unit, encoding="utf-8")
+        service = config["Service"]
+        self.assertNotIn("User", service)
+        self.assertNotIn("Group", service)
+        self.assertEqual(service["NoNewPrivileges"], "true")
+        self.assertEqual(set(service["CapabilityBoundingSet"].split()), {
+            "CAP_SYS_ADMIN", "CAP_SETUID", "CAP_SETGID", "CAP_DAC_OVERRIDE",
+            "CAP_DAC_READ_SEARCH", "CAP_CHOWN", "CAP_FOWNER", "CAP_SETPCAP", "CAP_KILL"
+        })
+        self.assertEqual(set(service["RestrictAddressFamilies"].split()),
+                         {"AF_UNIX", "AF_INET", "AF_INET6", "AF_NETLINK"})
+        self.assertEqual(service["StandardInput"], "socket")
+        self.assertEqual(service["StandardOutput"], "socket")
+
+    def test_worker_relays_all_capability_masks(self):
+        message = (b"NAS-DIAG request context uid=0 gid=0 stdin=4096 stdout=4096 "
+                   b"CapInh=0000000000000000 CapPrm=000000000020016f "
+                   b"CapEff=000000000020016f CapBnd=00000000002001ef "
+                   b"CapAmb=0000000000000000 NoNewPrivs=1 Seccomp=2")
+        log = io.StringIO()
+        with contextlib.redirect_stderr(log):
+            helper.worker_diagnostics(message)
+        self.assertEqual(log.getvalue().strip(), message.decode("ascii"))
+
     def test_sanitized_trace_and_command_errors(self):
         log = io.StringIO()
         with contextlib.redirect_stderr(log):
