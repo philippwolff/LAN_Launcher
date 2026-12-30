@@ -233,9 +233,46 @@ internal static class Program
             var entry = (InstallationKeyWindow.Entry)window.Contents.Items[0];
             if (!window.Contents.IsVisible || !entry.CanMark || entry.Line != "TEST TEST DEMO ONLY 0000")
                 throw new Exception("Read-only preview failed");
-            window.RefreshUsageAsync(entry.Fingerprint).GetAwaiter().GetResult();
-            if (stored?.Length != 64 || window.Contents.Items[0] is not InstallationKeyWindow.Entry { Used: true, CanMark: false })
-                throw new Exception("Mark failed");
+            CheckBox FirstCheckbox()
+            {
+                window.UpdateLayout();
+                var row = (ListBoxItem)window.Contents.ItemContainerGenerator.ContainerFromIndex(0);
+                return Find<CheckBox>(row) ?? throw new Exception("Key checkbox missing");
+            }
+            void SelectKey()
+            {
+                var box = FirstCheckbox();
+                if (!box.IsEnabled) throw new Exception("Unused key checkbox disabled");
+                box.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Pump();
+                if (!window.MarkConfirmation.IsVisible || FirstCheckbox().IsChecked != true ||
+                    window.Contents.Items[0] is not InstallationKeyWindow.Entry { Used: false, Pending: true } || stored != null)
+                    throw new Exception("Click did not show an unsaved visible selection");
+            }
+            SelectKey();
+            window.CancelMark.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump();
+            if (window.MarkConfirmation.IsVisible || FirstCheckbox().IsChecked != false || stored != null)
+                throw new Exception("Cancel changed server state or left a pending selection");
+
+            // Reproduce a click while the five-second background poll is waiting.
+            var delayed = new TaskCompletionSource<KeyUsageResponse>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var originalSync = window.SyncUsage!;
+            window.SyncUsage = hash => hash is null ? delayed.Task : originalSync(hash);
+            var reading = window.RefreshUsageAsync();
+            SelectKey();
+            window.ConfirmMark.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump();
+            if (stored != null || window.ConfirmMark.IsEnabled)
+                throw new Exception("Mark must wait for the active read and disable duplicate confirmation");
+            delayed.SetResult(new KeyUsageResponse([], false));
+            for (var attempt = 0; attempt < 30 && (stored is null || window.MarkConfirmation.IsVisible); attempt++)
+                Pump(100);
+            if (!reading.IsCompletedSuccessfully || stored?.Length != 64 || window.MarkConfirmation.IsVisible ||
+                FirstCheckbox().IsChecked != true ||
+                window.Contents.Items[0] is not InstallationKeyWindow.Entry { Used: true, CanMark: false, Pending: false })
+                throw new Exception("Confirmed click was lost during concurrent refresh");
+            window.SyncUsage = originalSync;
             Toggle();
             File.WriteAllText(file, "DEMO UNUSED\ntest-test-demo-only-0000");
             Toggle();
@@ -260,6 +297,21 @@ internal static class Program
                     throw new Exception("Product key checkbox contrast or used/disabled state incorrect");
             }
             SavePreview(window, Path.Combine(output, dark ? "keys-dark.png" : "keys-light.png"));
+            var savedFingerprint = stored;
+            // A failed save must not pretend that the new key is globally used.
+            window.SyncUsage = hash => hash is null ? originalSync(null) : throw new IOException();
+            FirstCheckbox().RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump();
+            window.ConfirmMark.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump();
+            if (stored != savedFingerprint || FirstCheckbox().IsChecked != false ||
+                window.MarkConfirmation.IsVisible ||
+                window.Contents.Items[0] is not InstallationKeyWindow.Entry { Used: false, Pending: false, CanMark: false })
+                throw new Exception("Failed mark falsely displayed as saved");
+            window.SyncUsage = originalSync;
+            window.RefreshUsageAsync().GetAwaiter().GetResult();
+            if (window.Contents.Items[0] is not InstallationKeyWindow.Entry { Used: false, CanMark: true })
+                throw new Exception("Key selection did not recover after a failed save");
             window.SyncUsage = _ => throw new IOException();
             window.RefreshUsageAsync().GetAwaiter().GetResult();
             if (window.Contents.Items[0] is not InstallationKeyWindow.Entry { CanMark: false })

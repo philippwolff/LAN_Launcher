@@ -10,6 +10,7 @@
             <Setter Property="Template">
                 <Setter.Value>
                     <ControlTemplate TargetType="CheckBox">
+                        <Border Background="Transparent">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Grid Width="14" Height="14" VerticalAlignment="Center">
                                 <Border x:Name="KeyCheckBackground" Background="White"
@@ -22,6 +23,7 @@
                             <ContentPresenter VerticalAlignment="Center" Margin="6,0,0,0"
                                               RecognizesAccessKey="True"/>
                         </StackPanel>
+                        </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsChecked" Value="True">
                                 <Setter TargetName="KeyCheckMark" Property="Visibility" Value="Visible"/>
@@ -53,8 +55,8 @@
                 <ListBox.ItemTemplate>
                     <DataTemplate>
                         <StackPanel Orientation="Horizontal" Margin="4,2">
-                            <CheckBox Style="{StaticResource KeyCheckBoxStyle}" Content="Genutzt" Width="90" VerticalAlignment="Center"
-                                      IsChecked="{Binding Used, Mode=OneWay}" IsEnabled="{Binding CanMark}"
+                            <CheckBox Style="{StaticResource KeyCheckBoxStyle}" Content="{Binding UsageLabel}" Width="100" VerticalAlignment="Center"
+                                      IsChecked="{Binding Checked, Mode=OneWay}" IsEnabled="{Binding CanMark}"
                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ListBox}}"
                                       Click="Mark_Click"/>
                             <TextBox Text="{Binding Line, Mode=OneWay}" IsReadOnly="True" IsUndoEnabled="False"
@@ -65,6 +67,14 @@
                 </ListBox.ItemTemplate>
             </ListBox>
             <TextBlock x:Name="UsageStatus" TextWrapping="Wrap"/>
+            <StackPanel x:Name="MarkConfirmation" Visibility="Collapsed" Margin="0,10,0,0">
+                <TextBlock Text="Diesen Schlüssel für alle Spieler dauerhaft als genutzt markieren?"
+                           TextWrapping="Wrap" FontWeight="SemiBold"/>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,6,0,0">
+                    <Button x:Name="CancelMark" Content="Abbrechen" Click="CancelMark_Click" Margin="0,0,8,0"/>
+                    <Button x:Name="ConfirmMark" Content="Als genutzt markieren" Click="ConfirmMark_Click"/>
+                </StackPanel>
+            </StackPanel>
         </StackPanel>
         <DockPanel Margin="0,12,0,0" LastChildFill="False">
             <Button x:Name="Reveal" Content="Datei anzeigen" Click="Toggle_Click" MinWidth="130" DockPanel.Dock="Left"/>
