@@ -493,7 +493,73 @@ internal static class Program
         SavePreview(window, Path.Combine(output, dark ? "installer-dark.png" : "installer-light.png"));
         if (!paths.SequenceEqual(window.OrderedInstallers)) throw new Exception("Installer order changed");
         window.Close();
-        Console.WriteLine($"PASS: {(dark ? "Dark" : "Light")} installer list, selection, scrollbars and order.");
+
+        // The patch name deliberately does not match the automatic setup/install/patch/fix filter.
+        var testRoot = Path.Combine(output, "installer-order-" + Guid.NewGuid().ToString("N"));
+        var package = Path.Combine(testRoot, "Package");
+        var extras = Path.Combine(package, "Extras");
+        var outside = Path.Combine(testRoot, "Package-other");
+        Directory.CreateDirectory(extras);
+        Directory.CreateDirectory(outside);
+        var setup = Path.Combine(package, "setup_earth_2150.exe");
+        var patch = Path.Combine(extras, "ls_sp2121_mp2222.exe");
+        var second = Path.Combine(extras, "second.EXE");
+        var nonExe = Path.Combine(extras, "readme.txt");
+        var externalExe = Path.Combine(outside, "other.exe");
+        foreach (var file in new[] { setup, patch, second, nonExe, externalExe })
+            File.WriteAllText(file, "test fixture, never executed");
+
+        var manualWindow = new InstallerOrderWindow(package + Path.DirectorySeparatorChar, new[] { setup })
+        {
+            Left = -20000, Top = -20000, ShowActivated = false,
+            WindowStartupLocation = WindowStartupLocation.Manual
+        };
+        try
+        {
+            manualWindow.Show();
+            Pump();
+            ThemeManager.Apply(dark);
+            var add = (Button)manualWindow.FindName("AddExeButton");
+            var remove = (Button)manualWindow.FindName("RemoveButton");
+            var up = (Button)manualWindow.FindName("UpButton");
+            var down = (Button)manualWindow.FindName("DownButton");
+            var manualList = (ListBox)manualWindow.FindName("InstallersList");
+            if (!add.IsVisible || !add.IsEnabled || add.ActualWidth <= 0 || remove.IsEnabled)
+                throw new Exception("Manual installer controls not usable");
+
+            if (!manualWindow.TryAddInstaller(patch, out var reason))
+                throw new Exception("Unrecognized patch could not be added: " + reason);
+            if (!manualWindow.TryAddInstaller(second, out reason))
+                throw new Exception("Second manual EXE could not be added: " + reason);
+            foreach (var invalid in new[] { setup, patch, patch.ToUpperInvariant(), externalExe, nonExe,
+                         Path.Combine(extras, "missing.exe") })
+                if (manualWindow.TryAddInstaller(invalid, out _))
+                    throw new Exception("Duplicate, non-package or non-EXE accepted: " + invalid);
+
+            if (!new[] { setup, patch, second }.SequenceEqual(manualWindow.OrderedInstallers) ||
+                manualList.SelectedIndex != 2 || !up.IsEnabled || down.IsEnabled || !remove.IsEnabled)
+                throw new Exception("Manual EXEs were not appended and selected correctly");
+
+            up.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!new[] { setup, second, patch }.SequenceEqual(manualWindow.OrderedInstallers))
+                throw new Exception("Manual EXE could not be moved up");
+            down.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!new[] { setup, patch, second }.SequenceEqual(manualWindow.OrderedInstallers))
+                throw new Exception("Manual EXE could not be moved down");
+            remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!new[] { setup, patch }.SequenceEqual(manualWindow.OrderedInstallers) || !File.Exists(second))
+                throw new Exception("Removing an installer must only remove its list entry");
+            SavePreview(manualWindow, Path.Combine(output, dark ? "installer-manual-dark.png" : "installer-manual-light.png"));
+            remove.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!new[] { setup }.SequenceEqual(manualWindow.OrderedInstallers) || remove.IsEnabled)
+                throw new Exception("Last installer must remain in the order");
+        }
+        finally
+        {
+            manualWindow.Close();
+            Directory.Delete(testRoot, true);
+        }
+        Console.WriteLine($"PASS: {(dark ? "Dark" : "Light")} installer list, scrollbars, manual EXEs, validation, reordering and removal.");
     }
 
     private static void SavePreview(Window window, string path)
