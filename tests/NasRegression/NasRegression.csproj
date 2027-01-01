@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../src/LanLauncher.Client/LauncherCertificate.cs" Link="LauncherCertificate.cs" />
     <Compile Include="../../src/LanLauncher.Client/ZipInstallDirectory.cs" Link="ZipInstallDirectory.cs" />
     <Compile Include="../../src/LanLauncher.Client/UploadJob.cs" Link="UploadJob.cs" />
     <Compile Include="../../src/LanLauncher.Client/SmbFileOpening.cs" Link="SmbFileOpening.cs" />

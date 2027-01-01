@@ -1,0 +1,25 @@
+<Window x:Class="LanLauncher.Client.CertificateSetupWindow"
+ xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+ xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+ Title="LAN Launcher – Zertifikat einrichten" Width="620" SizeToContent="Height"
+ ResizeMode="NoResize" WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+ <StackPanel Margin="18">
+  <TextBlock Text="HTTPS-Verbindung zum Launcher-Server" FontSize="16" FontWeight="Bold" Margin="0,0,0,8"/>
+  <TextBlock x:Name="ServerAddress" TextWrapping="Wrap" Margin="0,0,0,10"/>
+  <TextBlock Text="Lade die öffentliche CA-Datei vom LAN-Server oder wähle die Datei, die du vom Administrator erhalten hast." TextWrapping="Wrap" Margin="0,0,0,10"/>
+  <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+   <Button x:Name="DownloadButton" Content="Vom Server laden" Click="Download_Click" Padding="12,6" Margin="0,0,8,0"/>
+   <Button x:Name="SelectButton" Content="Zertifikatdatei auswählen" Click="Select_Click" Padding="12,6"/>
+  </StackPanel>
+  <TextBlock Text="SHA-256-Dateihash des geladenen Zertifikats" Margin="0,0,0,4"/>
+  <TextBox x:Name="ActualHashBox" FontFamily="Consolas" IsReadOnly="True" TextWrapping="Wrap" Margin="0,0,0,10"/>
+  <TextBlock Text="SHA-256-Dateihash vom Administrator (64 Zeichen)" Margin="0,0,0,4"/>
+  <TextBox x:Name="ExpectedHashBox" FontFamily="Consolas" TextWrapping="Wrap" MaxLength="128" Margin="0,0,0,8"/>
+  <TextBlock Text="Verwende nur den Prüfwert, den der Administrator dir unabhängig von der heruntergeladenen Datei mitgeteilt hat." TextWrapping="Wrap" Margin="0,0,0,10"/>
+  <TextBlock x:Name="Feedback" TextWrapping="Wrap" Margin="0,0,0,12"/>
+  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+   <Button x:Name="InstallButton" Content="Prüfen und installieren" IsEnabled="False" Click="Install_Click" Padding="12,6" Margin="0,0,8,0"/>
+   <Button Content="Abbrechen" IsCancel="True" Padding="12,6"/>
+  </StackPanel>
+ </StackPanel>
+</Window>

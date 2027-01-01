@@ -401,6 +401,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/health":
             return self.send_json(200, {"status": "ok", "service": "LAN Launcher Pi",
                                         "httpsPort": getattr(self.server, "https_port", None)})
+        if path == "/api/tls/ca":
+            # Public CA only. This endpoint intentionally works before TLS trust is established;
+            # the launcher requires an independently supplied SHA-256 file hash before import.
+            payload = getattr(self.server, "public_ca", None)
+            if not payload:
+                return self.send_json(404, {"error": "Kein öffentliches LAN-Launcher-CA-Zertifikat verfügbar."})
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-x509-ca-cert")
+            self.send_header("Content-Disposition", 'attachment; filename="lanlauncher-ca.crt"')
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(payload)
+            return
         if path == "/api/capabilities":
             return self.send_json(200, {
                 "protocolVersion": 1, "downloadMode": "smb", "transferLeases": config is not None,
@@ -624,6 +639,26 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(400, {"error": str(exc)})
 
 
+def read_public_ca(path):
+    """Return one bounded public PEM certificate; never publish keys or arbitrary files."""
+    try:
+        with path.open("rb") as stream:
+            payload = stream.read(64 * 1024 + 1)
+        if len(payload) > 64 * 1024 or not re.fullmatch(
+                rb"\s*-----BEGIN CERTIFICATE-----\s*[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*", payload):
+            return None
+        # Parse a real X.509 CA rather than merely decoding a PEM envelope.
+        pem = payload.decode("ascii").strip()
+        der = ssl.PEM_cert_to_DER_cert(pem)
+        validation = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        validation.load_verify_locations(cadata=pem)
+        if der not in validation.get_ca_certs(binary_form=True):
+            return None
+        return payload
+    except (OSError, ValueError, UnicodeError):
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="0.0.0.0")
@@ -663,6 +698,12 @@ def main():
             context.load_cert_chain(args.tls_cert, args.tls_key)
         except (OSError, ssl.SSLError):
             parser.error("HTTPS-Zertifikat oder privater Schlüssel nicht lesbar/ungültig.")
+    # Only the public CA created by setup-https.sh is offered automatically.
+    # Do not expose a custom certificate's neighboring files or any configured private key.
+    public_ca = None
+    if (context and args.tls_cert == Path("/etc/lanlauncher/tls/server.crt")
+            and args.tls_key == Path("/etc/lanlauncher/tls/server.key")):
+        public_ca = read_public_ca(Path("/etc/lanlauncher/tls/ca.crt"))
     server = ThreadingHTTPServer((args.host, args.port), Handler)
     https_server = None
     https_thread = None
@@ -685,6 +726,7 @@ def main():
             listener.admin_digest = hashlib.sha256(key.encode()).digest()
             listener.https_port = https_server.server_port if https_server else None
             listener.client_nas_credentials = store
+            listener.public_ca = public_ca
         if https_server:
             https_thread = threading.Thread(target=https_server.serve_forever, daemon=True)
             https_thread.start()

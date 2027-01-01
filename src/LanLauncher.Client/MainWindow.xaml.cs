@@ -84,6 +84,19 @@ public partial class MainWindow : Window
         finally { UpdateButton.IsEnabled = true; }
     }
 
+    private void Certificate_Click(object sender, RoutedEventArgs e)
+    {
+        if (connecting) { StatusText.Text = "Bitte die laufende Anmeldung abwarten."; return; }
+        ShowCertificateSetup();
+    }
+
+    private void ShowCertificateSetup()
+    {
+        var dialog = new CertificateSetupWindow(ServerBox.Text.Trim(), settings.DarkMode) { Owner = this };
+        if (dialog.ShowDialog() == true)
+            StatusText.Text = "Zertifikat eingerichtet. Bitte erneut mit dem Launcher-Server verbinden.";
+    }
+
     private void Settings_Click(object sender, RoutedEventArgs e)
     {
         var window = new SettingsWindow(settings) { Owner = this };
@@ -350,6 +363,15 @@ public partial class MainWindow : Window
             var hint = server?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true
                 ? " HTTPS-Zertifikat und Port prüfen; kein Rückfall auf HTTP." : "";
             ShowOfflineLibrary("Server nicht erreichbar – Offline-Modus: " + ex.Message + hint);
+            if (server?.StartsWith("https://", StringComparison.OrdinalIgnoreCase) == true &&
+                ex is HttpRequestException { HttpRequestError: HttpRequestError.SecureConnectionError })
+            {
+                if (MessageBox.Show(this,
+                    "Die sichere HTTPS-Verbindung konnte nicht hergestellt werden. Ist die CA deines LAN-Servers noch nicht installiert? " +
+                    "Du kannst den Zertifikatsdialog öffnen; die Prüfung von Servername und Zertifikat bleibt aktiv.",
+                    "HTTPS-Zertifikat", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes)
+                    ShowCertificateSetup();
+            }
         }
         finally { connecting = false; }
     }

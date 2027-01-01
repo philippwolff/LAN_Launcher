@@ -104,7 +104,30 @@ zertifikaten in der PEM-Datei) und einen lesbaren privaten Schlüssel über
 
 ### 2. Öffentliches CA-Zertifikat an Windows-Clients verteilen
 
-Nur das **öffentliche** CA-Zertifikat exportieren, niemals den privaten
+Im aktuellen Launcher **Zertifikat einrichten** öffnen. Bei einem HTTPS-
+Verbindungsfehler wird der Dialog ebenfalls angeboten. Die gewählte
+Serveradresse bestimmt den Download-Host. Über **Vom Server laden** kann
+das öffentliche Zertifikat der Einrichtung mit `setup-https.sh` auf dem
+HTTP-Port (standardmäßig 8080) ohne Zugangsdaten geladen werden. Alternativ
+**Zertifikatdatei auswählen** verwenden, auch mit älteren Servern.
+
+Der Administrator teilt den SHA-256-**Dateihash** unabhängig vom Download mit:
+
+```bash
+sudo sha256sum /etc/lanlauncher/tls/ca.crt
+```
+
+Diesen Wert in den Dialog einfügen, **Prüfen und installieren** wählen und
+die ausdrückliche Vertrauensabfrage bestätigen. Ohne übereinstimmenden
+Hash und gültiges selbstsigniertes CA-Zertifikat wird nichts importiert.
+Der Import erfolgt im Root-Vertrauensspeicher des aktuellen Windows-
+Benutzers und wirkt auch außerhalb des Launchers. Die normale HTTPS-
+Prüfung bleibt aktiv. Keine privaten Schlüssel verteilen und niemals
+den Hash aus einem unbestätigten Download als Vertrauensnachweis verwenden.
+Nach der Einrichtung erneut mit dem Launcher-Server verbinden.
+
+Für die manuelle Einrichtung ohne neuen Launcher kann man weiterhin nur
+das **öffentliche** CA-Zertifikat exportieren, niemals den privaten
 CA-/Server-Schlüssel oder das NAS-Passwort:
 
 ```bash
