@@ -1303,7 +1303,8 @@ public partial class MainWindow : Window
         }
 
         // Use the configured installation directory without asking every time.
-        var targetFolder = Path.Combine(settings.InstallDirectory,
+        var installRoot = settings.InstallDirectory;
+        var targetFolder = Path.Combine(installRoot,
             string.Concat(game.Name.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) ? '_' : ch)));
         using var logOperation = ClientLog.BeginOperation("DownloadInstall");
         using var logSecret = LogPrivacy.Protect(activeAdminKey);
@@ -1361,11 +1362,9 @@ public partial class MainWindow : Window
             }
             else if (extension == ".zip")
             {
-                if (Directory.Exists(targetFolder) && Directory.EnumerateFileSystemEntries(targetFolder).Any())
-                    throw new IOException("Der Zielordner ist nicht leer: " + targetFolder);
-                // Extract into a unique temporary directory, never into Games.
-                var extractionFolder = Path.Combine(Path.GetTempPath(), "LANLauncher-Install-" + Guid.NewGuid().ToString("N"));
-                Directory.CreateDirectory(extractionFolder);
+                // Extract beside the final folder, not into it or onto the potentially different TEMP drive.
+                var extractionFolder = ZipInstallDirectory.CreateStagingDirectory(installRoot, targetFolder);
+                ClientLog.Write(LogSeverity.INFO, "Installation", "Temporärer ZIP-Ordner auf dem Ziellaufwerk vorbereitet.");
                 try
                 {
                     var preparationWindow = new InstallationWaitWindow { Owner = this };
@@ -1488,8 +1487,9 @@ public partial class MainWindow : Window
                             StatusText.Text = "Installation abgeschlossen. Spiel-EXE bitte in den Einstellungen hinterlegen.";
                         return;
                     }
-                    // Archives without installers represent portable games; move them into Games.
-                    Directory.Move(extractionFolder, targetFolder);
+                    // Archives without installers represent portable games. Publish by same-parent
+                    // rename after rechecking the target; never overwrite existing installed files.
+                    await Task.Run(() => ZipInstallDirectory.Publish(extractionFolder, targetFolder));
                     ClientLog.Write(LogSeverity.INFO, "Installation", "Portables Spiel entpackt; Ziel=" + targetFolder);
                     var executable = GameExecutableFinder.FindBest(targetFolder, game.Name);
                     if (executable is null)

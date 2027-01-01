@@ -35,6 +35,7 @@ try
     await ServerNasLoginRegression.RunAsync(Check);
     await PresenceRegression.RunAsync(Check);
     await UploadRegression.RunAsync(Check);
+    ZipInstallationRegression.Run(Check);
 
     using var http = new HttpClient(new Handler(false));
     var target = Path.Combine(directory, "package.zip");
