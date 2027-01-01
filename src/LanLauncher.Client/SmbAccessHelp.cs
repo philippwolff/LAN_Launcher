@@ -23,6 +23,9 @@ internal static class SmbAccessHelp
         message.Append("NAS-").Append(action).Append(" fehlgeschlagen: ").Append(error.Message);
         if (NasNetworkOperations.ErrorCode(error) is { } code)
             message.Append(" (Windows-Fehler ").Append(code).Append(')');
+        if (NasShareConnection.IsSessionConflict(error) && root is not null &&
+            error is not NasShareConnection.SessionConflictException)
+            return message.Append("\n").Append(NasShareConnection.ConnectionConflict(root).Message).ToString();
         if (NasNetworkOperations.IsTransient(error))
             return message.Append("\nTemporärer SMB-Netzwerkfehler; kein Nachweis für falsche Zugangsdaten. " +
                 "Bestehende SMB-Verbindungen bleiben erhalten. Übertragung später erneut starten.").ToString();
@@ -41,8 +44,8 @@ internal static class SmbAccessHelp
         message.Append("\n\nDanach mit dem gemeinsamen NAS-Konto verbinden (Download und Upload):");
         message.Append("\nnet use ").Append(root).Append(" /user:").Append(account).Append(" *");
         message.Append("\n\nWindows erlaubt normalerweise keine parallelen NAS-Anmeldungen");
-        message.Append(" mit verschiedenen Konten am selben Server. Andere bestehende Verbindungen");
-        message.Append(" werden vom Launcher nicht automatisch getrennt.");
+        message.Append(" mit verschiedenen Konten am selben Server. Bei einem Anmeldekonflikt ");
+        message.Append("versucht der Launcher einmal, nur Verbindungen zum betroffenen NAS-Host ohne Zwang zu trennen.");
         return message.ToString();
     }
 

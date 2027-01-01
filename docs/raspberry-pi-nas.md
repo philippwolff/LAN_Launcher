@@ -98,10 +98,14 @@ bzw. der Windows-Credential-Manager nutzbar. Ein altes gespeichertes
 beschreibt die Zertifikatsprüfung und den Wechsel.
 
 Wenn noch eine Windows-SMB-Sitzung mit einem anderen Konto (z. B. `launcher_reader`)
-offen ist, die betroffenen NAS-Dateien schließen, `net use` prüfen und die passende
-Freigabe einmalig trennen (z. B. `net use "\\192.168.68.250\Daten" /delete`). Danach
-im Launcher erneut verbinden. Der Launcher trennt keine bestehenden Sitzungen
-automatisch.
+offen ist oder Windows Fehler 1219 meldet, versucht der Client einmal, ausschließlich
+die Verbindungen zum konfigurierten NAS-Host (auch dessen andere Freigaben und
+verbundene Laufwerke) zu trennen und sich als `launcher_admin` neu anzumelden.
+Die Zugangsdaten müssen dafür zuerst verfügbar sein. Eine erfolgreich geprüfte
+Anmeldung an der Zielfreigabe wird ohne Trennen weiterverwendet; andere Hosts und
+dauerhaft gespeicherte Laufwerkszuordnungen bleiben erhalten. Offene Dateien
+werden nicht zwangsweise geschlossen. Falls der Konflikt bestehen bleibt, offene
+NAS-Dateien bzw. Explorer-Fenster schließen, `net use` prüfen und erneut verbinden.
 
 Das gemeinsame Konto benötigt Lese- und Schreibrechte in `Games` und `Mods`.
 Die Admin-Berechtigung im Launcher bleibt für Upload und Registrierung zwingend.

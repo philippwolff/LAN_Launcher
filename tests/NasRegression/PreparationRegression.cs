@@ -10,6 +10,119 @@ static class PreparationRegression
         throw new Exception("Expected " + typeof(T).Name);
     }
 
+    private static void VerifyConflictRecovery(Action<bool, string> check)
+    {
+        const string share = @"\\192.168.8.2\LANLauncher\Archive";
+        var targets = NasShareConnection.DisconnectTargetsForHost(share,
+        [
+            new(@"\\192.168.8.2\Daten", "Z:"),
+            new(@"\\192.168.8.2\LANLauncher", null),
+            new(@"\\192.168.8.2\Daten", null),
+            new(@"\\192.168.8.20\Other", "Y:"),
+            new(@"\\server\LANLauncher", "X:"),
+            new(null, "C:")
+        ]);
+        check(targets.SequenceEqual(new[] { "Z:", @"\\192.168.8.2\Daten", @"\\192.168.8.2\LANLauncher", @"\\192.168.8.2\IPC$" }),
+            "Recovery includes only the configured NAS host, mapped drive and deviceless shares (no wildcard)");
+        var hostnameTargets = NasShareConnection.DisconnectTargetsForHost(@"\\NAS.local\Games",
+            [new(@"\\nas.LOCAL.\Other", "W:"), new(@"\\nas.local.example\Other", "V:")]);
+        check(hostnameTargets.Contains("W:") && !hostnameTargets.Contains("V:"),
+            "Host matching is case-insensitive, handles a trailing DNS dot and does not match hostname prefixes");
+
+        var operations = new List<string>();
+        var attempts = 0;
+        NasShareConnection.ConnectWithRecovery(() =>
+        {
+            operations.Add("connect");
+            if (++attempts == 1) throw NasShareConnection.ConnectionConflict(share);
+        }, () => NasShareConnection.DisconnectTargets(targets, (name, flags, force) =>
+        {
+            check(flags == 0 && !force, "Disconnect never forces open files or removes persistent mappings");
+            operations.Add(name);
+            return name.EndsWith("IPC$") ? 2250 : 0;
+        }, default), default);
+        check(operations.SequenceEqual(new[] { "connect" }.Concat(targets).Append("connect")),
+            "Credential conflict disconnects host sessions once, tolerates already-disconnected resources and retries");
+
+        foreach (var conflict in new Exception[]
+        {
+            new System.ComponentModel.Win32Exception(1219),
+            new IOException("Windows conflict", unchecked((int)0x80070000) | 1219)
+        })
+        {
+            int rawAttempts = 0, rawResets = 0;
+            NasShareConnection.ConnectWithRecovery(() =>
+            { if (++rawAttempts == 1) throw conflict; }, () => rawResets++, default);
+            check(rawAttempts == 2 && rawResets == 1, "Raw Windows error 1219 triggers the same targeted recovery");
+        }
+
+        var resets = 0;
+        NasShareConnection.ConnectWithRecovery(() => { }, () => resets++, default);
+        foreach (var error in new Exception[] { new IOException("Network error"), new UnauthorizedAccessException(),
+                      new System.ComponentModel.Win32Exception(1326), new System.ComponentModel.Win32Exception(59) })
+        {
+            try
+            {
+                NasShareConnection.ConnectWithRecovery(() => throw error, () => resets++, default);
+                throw new Exception("Non-conflict error unexpectedly swallowed");
+            }
+            catch (Exception observed) when (ReferenceEquals(observed, error)) { }
+        }
+        check(resets == 0, "Successful reuse, bad passwords, permissions and transport errors never disconnect anything");
+        attempts = 0;
+        try
+        {
+            NasShareConnection.ConnectWithRecovery(() =>
+            { attempts++; throw NasShareConnection.ConnectionConflict(share); }, () => resets++, default);
+            throw new Exception("Persistent conflict unexpectedly swallowed");
+        }
+        catch (NasShareConnection.SessionConflictException)
+        {
+            check(resets == 1 && attempts == 2, "Persistent conflict stops after one recovery");
+        }
+
+        attempts = 0;
+        var cancelled = new List<string>();
+        try
+        {
+            NasShareConnection.ConnectWithRecovery(() =>
+            { attempts++; throw NasShareConnection.ConnectionConflict(share); },
+            () => NasShareConnection.DisconnectTargets(targets, (name, flags, force) =>
+            { cancelled.Add(name); return 2401; }, default), default);
+            throw new Exception("Open file error unexpectedly swallowed");
+        }
+        catch (IOException error)
+        {
+            check(attempts == 1 && cancelled.SequenceEqual(new[] { "Z:" }) && error.Message.Contains("2401"),
+                "Open-file disconnect failure stops before reconnect and does not force any session");
+        }
+        using var cts = new CancellationTokenSource();
+        resets = 0;
+        try
+        {
+            NasShareConnection.ConnectWithRecovery(() =>
+            { cts.Cancel(); throw NasShareConnection.ConnectionConflict(share); }, () => resets++, cts.Token);
+            throw new Exception("Cancelled login unexpectedly continued");
+        }
+        catch (OperationCanceledException)
+        {
+            check(resets == 0, "Cancelled login cannot start a disconnect");
+        }
+
+        using var during = new CancellationTokenSource();
+        cancelled.Clear();
+        try
+        {
+            NasShareConnection.DisconnectTargets(targets, (name, _, _) =>
+            { cancelled.Add(name); during.Cancel(); return 0; }, during.Token);
+            throw new Exception("Cancelled disconnect unexpectedly continued");
+        }
+        catch (OperationCanceledException)
+        {
+            check(cancelled.SequenceEqual(new[] { "Z:" }), "Cancellation stops further disconnect operations");
+        }
+    }
+
     internal static async Task RunAsync(Action<bool, string> check, string directory)
     {
         var host = "nas-preparation-tests-" + Guid.NewGuid().ToString("N");
@@ -31,9 +144,10 @@ static class PreparationRegression
             }
             catch (IOException conflict)
             {
-                check(probes == 0 && conflict.Message.Contains("net use") &&
+                check(probes == 0 && NasShareConnection.IsSessionConflict(conflict) &&
+                    NasNetworkOperations.ErrorCode(conflict) == 1219 && conflict.Message.Contains("net use") &&
                     conflict.Message.Contains(NasShareConnection.AccountName),
-                    "Legacy reader session rejected without touching files or disconnecting Windows");
+                    "Legacy reader session is detected before any access probe or disconnect");
             }
             check(NasShareConnection.VerifyAndProbeConnection(share, @"NAS\LAUNCHER_ADMIN", requireWrite,
                       () => { probes++; return true; }) && probes == 1,
@@ -52,6 +166,8 @@ static class PreparationRegression
             check(help.Contains("/user:" + NasShareConnection.AccountName) &&
                   !help.Contains("/user:launcher_reader"), "Read and write error help uses the same NAS login");
         }
+
+        VerifyConflictRecovery(check);
 
         var messages = new ConcurrentQueue<string>();
         using (var preparation = await NasPreparation.AcquireAsync(share, false, "Reader test", default, messages.Enqueue))

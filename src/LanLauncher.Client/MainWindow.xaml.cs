@@ -168,9 +168,13 @@ public partial class MainWindow : Window
         CancellationToken token = default, Action<string>? status = null, string origin = "NAS-Anmeldung")
     {
         using var preparation = await NasPreparation.AcquireAsync(share, requireWrite, origin, token, status);
-        try { await EnsureNasConnectedCoreAsync(share, requireWrite, token, preparation); }
+        // A timed-out Windows call may finish later. Prevent its follow-up disconnect/reconnect
+        // steps once this preparation has been abandoned by the caller.
+        using var loginLifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+        try { await EnsureNasConnectedCoreAsync(share, requireWrite, loginLifetime.Token, preparation); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         { throw new IOException(SmbAccessHelp.Explain(ex, share, write: requireWrite), ex); }
+        finally { loginLifetime.Cancel(); }
     }
 
     private async Task EnsureNasConnectedCoreAsync(string share, bool requireWrite,
@@ -181,8 +185,16 @@ public partial class MainWindow : Window
         var automaticPassword = serverNasLogin?.PasswordForShare(share);
         // Reuse a Windows SMB session only when it uses the shared NAS account.
         // Do not submit a username with a null password: that produces error 1326 on many NAS devices.
-        if (await preparation.RunAsync("Bestehenden Zugriff prüfen", () => NasShareConnection.TryReuseConnection(share, requireWrite, preparation), token, readOnly: !requireWrite))
-            return;
+        try
+        {
+            if (await preparation.RunAsync("Bestehenden Zugriff prüfen", () => NasShareConnection.TryReuseConnection(share, requireWrite, preparation), token, readOnly: !requireWrite))
+                return;
+        }
+        catch (Exception ex) when (NasShareConnection.IsSessionConflict(ex))
+        {
+            // Obtain the shared account password before touching any existing session.
+            preparation.Report("Abweichende NAS-Anmeldung erkannt; neue Zugangsdaten werden zuerst bereitgestellt.");
+        }
 
         token.ThrowIfCancellationRequested();
         if (automaticPassword is not null)
@@ -193,7 +205,7 @@ public partial class MainWindow : Window
                 await preparation.RunAsync("Automatische NAS-Anmeldung mit Server-Zugangsdaten", () =>
                 {
                     NasShareConnection.EnsureConnected(share, requireWrite, automaticPassword,
-                        accessAlreadyChecked: true, preparation);
+                        preparation, token);
                     return true;
                 }, token);
                 return;
@@ -211,7 +223,7 @@ public partial class MainWindow : Window
             try
             {
                 await preparation.RunAsync("Mit gespeicherten NAS-Zugangsdaten verbinden", () =>
-                { NasShareConnection.EnsureConnected(share, requireWrite, storedPassword, accessAlreadyChecked: true, preparation); return true; }, token);
+                { NasShareConnection.EnsureConnected(share, requireWrite, storedPassword, preparation, token); return true; }, token);
                 return;
             }
             catch (Exception ex) when (NasShareConnection.IsCredentialError(ex))
@@ -235,7 +247,7 @@ public partial class MainWindow : Window
             try
             {
                 await preparation.RunAsync("Mit eingegebenen NAS-Zugangsdaten verbinden", () =>
-                { NasShareConnection.EnsureConnected(share, requireWrite, password, accessAlreadyChecked: true, preparation); return true; }, token);
+                { NasShareConnection.EnsureConnected(share, requireWrite, password, preparation, token); return true; }, token);
                 token.ThrowIfCancellationRequested();
                 if (prompt.SaveInWindows)
                     await preparation.RunAsync("Windows-Credential-Manager: CredWrite für NAS-Konto", () =>
